@@ -13,8 +13,9 @@ from fastapi import Body, Depends, FastAPI, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import auth, chat, db
+from app import auth, chat, db, memory, persona
 from app.brain import make_brain
+from app.brain.base import BrainError
 from app.chat import ChatError, ChatService
 from app.config import get_settings
 
@@ -31,7 +32,8 @@ async def lifespan(app: FastAPI):
     db.init(settings.db_path)
     brain = make_brain(settings)
     app.state.brain = brain
-    app.state.chat = ChatService(brain)
+    app.state.memories = memory.MemoryService(brain)
+    app.state.chat = ChatService(brain, app.state.memories)
     # 두뇌를 미리 띄워 둔다. 못 띄워도 앱은 켜진다(화면에서 이유를 보여 준다).
     warm = asyncio.create_task(_warm(brain))
     try:
@@ -39,6 +41,7 @@ async def lifespan(app: FastAPI):
     finally:
         warm.cancel()
         await app.state.chat.shutdown()
+        await app.state.memories.shutdown()
         await brain.stop()
 
 
@@ -54,6 +57,7 @@ app = FastAPI(title="My GPT", lifespan=lifespan, docs_url=None, redoc_url=None, 
 
 @app.exception_handler(ChatError)
 @app.exception_handler(auth.AuthError)
+@app.exception_handler(memory.MemoryProblem)
 async def friendly_error(_: Request, exc: Exception) -> JSONResponse:
     return JSONResponse({"message": str(exc)}, status_code=exc.status)  # type: ignore[attr-defined]
 
@@ -232,6 +236,88 @@ async def follow(conversation_id: int, request: Request, user: dict = Depends(au
 @app.post("/api/conversations/{conversation_id}/stop")
 async def stop(conversation_id: int, request: Request, user: dict = Depends(auth.current_user)) -> dict:
     await service(request).stop(user, conversation_id)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- 기억
+
+
+@app.get("/api/memories")
+async def memories(user: dict = Depends(auth.current_user)) -> dict:
+    return {"memories": memory.list_memories(user["id"])}
+
+
+@app.post("/api/memories")
+async def add_memory(content: str = Body(embed=True), user: dict = Depends(auth.current_user)) -> dict:
+    return {"id": memory.add_memory(user["id"], content)}
+
+
+@app.patch("/api/memories/{memory_id}")
+async def update_memory(memory_id: int, content: str = Body(embed=True), user: dict = Depends(auth.current_user)) -> dict:
+    memory.update_memory(user["id"], memory_id, content)
+    return {"ok": True}
+
+
+@app.delete("/api/memories/{memory_id}")
+async def delete_memory(memory_id: int, user: dict = Depends(auth.current_user)) -> dict:
+    memory.delete_memory(user["id"], memory_id)
+    return {"ok": True}
+
+
+@app.post("/api/memories/tidy")
+async def tidy_memories(request: Request, user: dict = Depends(auth.current_user)) -> dict:
+    """지금 바로 기억을 정리한다(보통은 대화가 멈추면 알아서 한다)."""
+    changed = await request.app.state.memories.start_tidy(user["id"])
+    return {"changed": changed}
+
+
+# ---------------------------------------------------------------- 설정
+
+
+@app.get("/api/settings")
+async def settings(user: dict = Depends(auth.current_admin)) -> dict:
+    return {"personality": persona.personality(), "default_personality": persona.DEFAULT_PERSONALITY}
+
+
+@app.put("/api/settings/personality")
+async def set_personality(text: str = Body(embed=True), user: dict = Depends(auth.current_admin)) -> dict:
+    text = text.strip()
+    if not text:
+        raise ChatError("성격 글을 적어 주세요.")
+    if len(text) > persona.MAX_PERSONALITY_CHARS:
+        raise ChatError(f"성격 글은 {persona.MAX_PERSONALITY_CHARS}자까지 쓸 수 있어요.")
+    db.set_setting("personality", text)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- 코덱스 로그인(관리자)
+
+
+@app.get("/api/codex/login")
+async def codex_login_state(request: Request, user: dict = Depends(auth.current_admin)) -> dict:
+    return request.app.state.brain.login_state()
+
+
+@app.post("/api/codex/login")
+async def codex_login_start(request: Request, user: dict = Depends(auth.current_admin)) -> dict:
+    try:
+        return await request.app.state.brain.login_start()
+    except BrainError as exc:
+        raise ChatError(str(exc), 502) from exc
+
+
+@app.delete("/api/codex/login")
+async def codex_login_cancel(request: Request, user: dict = Depends(auth.current_admin)) -> dict:
+    await request.app.state.brain.login_cancel()
+    return {"ok": True}
+
+
+@app.post("/api/codex/logout")
+async def codex_logout(request: Request, user: dict = Depends(auth.current_admin)) -> dict:
+    try:
+        await request.app.state.brain.logout()
+    except BrainError as exc:
+        raise ChatError(str(exc), 502) from exc
     return {"ok": True}
 
 

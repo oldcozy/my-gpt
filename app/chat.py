@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import AsyncIterator, Awaitable, Callable
+from typing import AsyncIterator
 
-from app import db, persona
+from app import db, memory, persona
 from app.brain.base import Brain, Turn
 
 logger = logging.getLogger("mygpt.chat")
@@ -75,12 +75,10 @@ def message(message_id: int) -> dict | None:
 
 
 class ChatService:
-    def __init__(self, brain: Brain):
+    def __init__(self, brain: Brain, memories: memory.MemoryService | None = None):
         self.brain = brain
+        self.memories = memories
         self.live: dict[int, LiveTurn] = {}
-        # 기억 쪽에서 끼워 넣는다. 없으면 아무 일도 하지 않는다.
-        self.memories_for: Callable[[int], Awaitable[list[str]]] | None = None
-        self.after_turn: Callable[[int, int], None] | None = None
 
     async def send(self, user: dict, conversation_id: int, text: str) -> LiveTurn:
         """사용자 말을 저장하고 답하기를 시작한다."""
@@ -115,7 +113,10 @@ class ChatService:
         status, note = "error", "답하지 못했어요. 다시 해 주세요."
         try:
             # 이름·기억은 새 스레드를 만들 때만 쓰인다(첫 메시지이거나, 지난 스레드를 못 살렸을 때)
-            memories = await self.memories_for(user["id"]) if self.memories_for else []
+            if self.memories and not conversation["thread_id"]:
+                # 새 대화다. 지난 대화에서 아직 정리 못 한 기억을 마저 정리하고 시작한다.
+                await self.memories.flush(user["id"], skip=live.conversation_id)
+            memories = memory.contents(user["id"])
             turn = Turn(
                 text=text,
                 thread_id=conversation["thread_id"],
@@ -148,11 +149,11 @@ class ChatService:
             live.finished = True
             self.live.pop(live.conversation_id, None)
             live.publish({"type": "error" if status == "error" else "done", "message": message(live.assistant_id)})
-            if status == "done" and self.after_turn:
+            if status == "done" and self.memories:
                 try:
-                    self.after_turn(user["id"], live.conversation_id)
+                    self.memories.after_turn(user["id"], live.conversation_id)
                 except Exception:  # noqa: BLE001
-                    logger.exception("답한 뒤 할 일을 하지 못했어요")
+                    logger.exception("기억 정리를 예약하지 못했어요")
 
     async def watch(self, live: LiveTurn, with_start: bool = False) -> AsyncIterator[dict]:
         """답하는 중인 차례를 따라 본다. 지금까지 온 글부터 준다."""

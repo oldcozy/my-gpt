@@ -23,6 +23,7 @@ FIXED_RULES = """[앱 안내]
 
 WEEKDAYS = "월화수목금토일"
 MAX_MEMORY_CHARS = 4000
+MAX_PERSONALITY_CHARS = 4000
 
 
 def personality() -> str:

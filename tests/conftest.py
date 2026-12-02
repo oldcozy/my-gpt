@@ -19,6 +19,12 @@ class FakeBrain:
         self.count = 0
         self.reply = None  # 정해 두면 이 글로 답한다
         self.fail = False
+        self.memory_reply = '{"add": [], "update": [], "remove": []}'  # 기억 정리 물음에 주는 답
+
+    @property
+    def chats(self):
+        """기억 정리 물음을 뺀, 진짜 대화 차례들."""
+        return [turn for turn in self.turns if turn.output_schema is None]
 
     async def start(self): ...
     async def stop(self): ...
@@ -43,7 +49,10 @@ class FakeBrain:
         if self.fail:
             yield {"type": "error", "message": "두뇌가 답하지 못했어요."}
             return
-        reply = self.reply if self.reply is not None else f"들었어: {turn.text}"
+        if turn.output_schema is not None:  # 기억 정리 물음
+            reply = self.memory_reply
+        else:
+            reply = self.reply if self.reply is not None else f"들었어: {turn.text}"
         for piece in (reply[:3], reply[3:]):
             await asyncio.sleep(0)
             yield {"type": "delta", "text": piece}
@@ -82,22 +91,56 @@ def app(tmp_path, monkeypatch, brain):
     config.get_settings.cache_clear()
 
 
+class Device:
+    """기기(브라우저) 하나. 쿠키를 따로 들고 있다. 앱은 하나를 같이 쓴다."""
+
+    def __init__(self, shared: TestClient):
+        self.shared = shared
+        self.cookies: dict[str, str] = {}
+
+    def request(self, method, path, headers=None, **kwargs):
+        headers = dict(headers or {})
+        if self.cookies:
+            headers["Cookie"] = "; ".join(f"{name}={value}" for name, value in self.cookies.items())
+        self.shared.cookies.clear()
+        response = self.shared.request(method, path, headers=headers, **kwargs)
+        for name, value in response.cookies.items():
+            self.cookies[name] = value
+        for header in response.headers.get_list("set-cookie"):
+            name, _, rest = header.partition("=")
+            if rest.startswith('""') or "Max-Age=0" in header:  # 쿠키 지우기
+                self.cookies.pop(name, None)
+        self.shared.cookies.clear()
+        return response
+
+    def get(self, path, **kwargs):
+        return self.request("GET", path, **kwargs)
+
+    def post(self, path, **kwargs):
+        return self.request("POST", path, **kwargs)
+
+    def put(self, path, **kwargs):
+        return self.request("PUT", path, **kwargs)
+
+    def patch(self, path, **kwargs):
+        return self.request("PATCH", path, **kwargs)
+
+    def delete(self, path, **kwargs):
+        return self.request("DELETE", path, **kwargs)
+
+
 @pytest.fixture
 def clients(app):
     """로그인한 기기(브라우저)를 여러 개 만든다."""
-    opened = []
+    with TestClient(app) as shared:
 
-    def open_client(username=None):
-        client = TestClient(app)
-        client.__enter__()
-        opened.append(client)
-        if username:
-            assert client.post("/api/login", json={"username": username, "password": PASSWORD}).status_code == 200
-        return client
+        def open_client(username=None):
+            device = Device(shared)
+            if username:
+                assert device.post("/api/login", json={"username": username, "password": PASSWORD}).status_code == 200
+            return device
 
-    yield open_client
-    for client in opened:
-        client.__exit__(None, None, None)
+        yield open_client
 
 
 def events(response):
