@@ -24,6 +24,7 @@ def _load_env_file(path: Path) -> None:
 
 @dataclass(frozen=True)
 class Settings:
+    host: str
     port: int
     data_dir: Path
     codex_bin: str
@@ -54,6 +55,7 @@ def get_settings() -> Settings:
     codex_home = Path(env("MYGPT_CODEX_HOME") or data_dir / "codex-home")
     extra = tuple(part.strip() for part in (env("MYGPT_CODEX_EXTRA_CONFIG") or "").split(";") if part.strip())
     return Settings(
+        host=env("MYGPT_HOST") or "127.0.0.1",
         port=int(env("MYGPT_PORT") or 8200),
         data_dir=data_dir,
         codex_bin=env("MYGPT_CODEX_BIN") or "codex",

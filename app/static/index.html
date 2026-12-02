@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <title>My GPT</title>
+  <meta name="theme-color" content="#faf6ef" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1d1a17" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="My GPT">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="robots" content="noindex">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <!-- 로그인 -->
+  <main id="view-login" class="view center" hidden>
+    <form id="login-form" class="card">
+      <img src="/icon.svg" alt="" width="56" height="56">
+      <h1>My GPT</h1>
+      <label>아이디<input name="username" autocomplete="username" autocapitalize="none" required></label>
+      <label>비밀번호<input name="password" type="password" autocomplete="current-password" required></label>
+      <p class="form-error" id="login-error" role="alert"></p>
+      <button class="primary" type="submit">로그인</button>
+    </form>
+  </main>
+
+  <!-- 앱 -->
+  <div id="app" hidden>
+    <div id="scrim" hidden></div>
+    <aside id="drawer" aria-label="대화 목록">
+      <div class="drawer-head">
+        <strong>대화</strong>
+        <button class="icon" id="drawer-close" aria-label="닫기">✕</button>
+      </div>
+      <button class="primary wide" id="new-chat-2">새 대화</button>
+      <nav id="conversation-list"></nav>
+      <div class="drawer-foot">
+        <button class="link" data-view="memory">기억</button>
+        <button class="link" data-view="settings">설정</button>
+        <span class="who" id="who"></span>
+      </div>
+    </aside>
+
+    <section id="view-chat" class="view">
+      <header class="bar">
+        <button class="icon" id="menu" aria-label="대화 목록">☰</button>
+        <h1 id="chat-title">새 대화</h1>
+        <button class="icon" id="new-chat" aria-label="새 대화">＋</button>
+      </header>
+      <div id="notice" class="notice" hidden></div>
+      <div id="messages" class="messages" aria-live="polite"></div>
+      <form id="composer" class="composer">
+        <textarea id="input" rows="1" placeholder="편하게 말해 줘" enterkeyhint="send" maxlength="8000"></textarea>
+        <button id="send" class="send" type="submit" aria-label="보내기">↑</button>
+      </form>
+      <div class="limits" id="limits"></div>
+    </section>
+
+    <section id="view-memory" class="view" hidden></section>
+    <section id="view-settings" class="view" hidden></section>
+  </div>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,197 @@
+"""My GPT 백엔드. 화면(app/static)까지 여기서 내준다."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import AsyncIterator
+
+from fastapi import Body, Depends, FastAPI, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from app import auth, chat, db
+from app.brain import make_brain
+from app.chat import ChatError, ChatService
+from app.config import get_settings
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+logger = logging.getLogger("mygpt")
+
+STATIC = Path(__file__).parent / "static"
+PING_SECONDS = 15.0  # 답을 기다리는 동안 연결이 끊기지 않게 보내는 빈 신호 간격
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_settings()
+    db.init(settings.db_path)
+    brain = make_brain(settings)
+    app.state.brain = brain
+    app.state.chat = ChatService(brain)
+    # 두뇌를 미리 띄워 둔다. 못 띄워도 앱은 켜진다(화면에서 이유를 보여 준다).
+    warm = asyncio.create_task(_warm(brain))
+    try:
+        yield
+    finally:
+        warm.cancel()
+        await app.state.chat.shutdown()
+        await brain.stop()
+
+
+async def _warm(brain) -> None:
+    try:
+        await brain.start()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("두뇌를 미리 띄우지 못했어요: %s", exc)
+
+
+app = FastAPI(title="My GPT", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.exception_handler(ChatError)
+async def chat_error(_: Request, exc: ChatError) -> JSONResponse:
+    return JSONResponse({"message": str(exc)}, status_code=exc.status)
+
+
+def service(request: Request) -> ChatService:
+    return request.app.state.chat
+
+
+def sse(events: AsyncIterator[dict]) -> StreamingResponse:
+    """사건을 SSE 형식으로 흘려보낸다. 조용할 때는 빈 신호를 보내 연결을 지킨다."""
+
+    async def body() -> AsyncIterator[bytes]:
+        iterator = events.__aiter__()
+        pending: asyncio.Future | None = None
+        try:
+            while True:
+                if pending is None:
+                    pending = asyncio.ensure_future(iterator.__anext__())
+                done, _ = await asyncio.wait({pending}, timeout=PING_SECONDS)
+                if not done:
+                    yield b": ping\n\n"
+                    continue
+                try:
+                    event = pending.result()
+                except StopAsyncIteration:
+                    return
+                finally:
+                    pending = None
+                yield ("data: " + json.dumps(event, ensure_ascii=False) + "\n\n").encode("utf-8")
+        finally:
+            if pending is not None:
+                pending.cancel()
+            await iterator.aclose()
+
+    headers = {"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"}
+    return StreamingResponse(body(), media_type="text/event-stream", headers=headers)
+
+
+# ---------------------------------------------------------------- 상태
+
+
+@app.get("/health")
+async def health() -> dict:
+    """감시용. 앱이 켜져 있으면 200. 두뇌 상태는 /api/status에서 본다."""
+    return {"ok": True}
+
+
+@app.get("/api/me")
+async def me(user: dict = Depends(auth.current_user)) -> dict:
+    return {"user": auth.public(user)}
+
+
+@app.get("/api/status")
+async def status(request: Request, user: dict = Depends(auth.current_user)) -> dict:
+    brain = request.app.state.brain
+    info = await brain.status()
+    if not user["is_admin"]:
+        info.pop("account", None)
+    limits = await brain.rate_limits() if info.get("logged_in") else None
+    return {"brain": info, "limits": _limits(limits)}
+
+
+def _limits(raw: dict | None) -> dict | None:
+    if not raw:
+        return None
+
+    def window(item: dict | None) -> dict | None:
+        if not item:
+            return None
+        return {"used_percent": item.get("usedPercent"), "minutes": item.get("windowDurationMins"), "resets_at": item.get("resetsAt")}
+
+    return {"five_hours": window(raw.get("primary")), "week": window(raw.get("secondary")), "plan": raw.get("planType")}
+
+
+# ---------------------------------------------------------------- 대화
+
+
+@app.get("/api/conversations")
+async def conversations(user: dict = Depends(auth.current_user)) -> dict:
+    return {"conversations": chat.list_conversations(user["id"])}
+
+
+@app.post("/api/conversations")
+async def new_conversation(user: dict = Depends(auth.current_user)) -> dict:
+    return {"id": chat.create_conversation(user["id"])}
+
+
+@app.get("/api/conversations/{conversation_id}")
+async def conversation(conversation_id: int, request: Request, user: dict = Depends(auth.current_user)) -> dict:
+    found = chat.conversation_of(user["id"], conversation_id)
+    return {
+        "id": found["id"],
+        "title": found["title"],
+        "messages": chat.messages_of(conversation_id),
+        "live": conversation_id in service(request).live,
+    }
+
+
+@app.patch("/api/conversations/{conversation_id}")
+async def rename_conversation(conversation_id: int, title: str = Body(embed=True), user: dict = Depends(auth.current_user)) -> dict:
+    chat.conversation_of(user["id"], conversation_id)
+    title = title.strip()[:60]
+    if not title:
+        raise ChatError("제목을 적어 주세요.")
+    db.run("UPDATE conversations SET title=? WHERE id=?", (title, conversation_id))
+    return {"ok": True}
+
+
+@app.delete("/api/conversations/{conversation_id}")
+async def delete_conversation(conversation_id: int, request: Request, user: dict = Depends(auth.current_user)) -> dict:
+    await service(request).delete(user, conversation_id)
+    return {"ok": True}
+
+
+@app.post("/api/conversations/{conversation_id}/messages")
+async def send_message(
+    conversation_id: int, request: Request, text: str = Body(embed=True), user: dict = Depends(auth.current_user)
+) -> StreamingResponse:
+    chats = service(request)
+    live = await chats.send(user, conversation_id, text)
+    return sse(chats.watch(live, with_start=True))
+
+
+@app.get("/api/conversations/{conversation_id}/stream")
+async def follow(conversation_id: int, request: Request, user: dict = Depends(auth.current_user)):
+    """답하는 중인 대화를 다시 열었을 때 이어서 본다."""
+    chat.conversation_of(user["id"], conversation_id)
+    chats = service(request)
+    live = chats.live.get(conversation_id)
+    if live is None:
+        return JSONResponse({"message": "답하는 중이 아니에요."}, status_code=404)
+    return sse(chats.watch(live))
+
+
+@app.post("/api/conversations/{conversation_id}/stop")
+async def stop(conversation_id: int, request: Request, user: dict = Depends(auth.current_user)) -> dict:
+    await service(request).stop(user, conversation_id)
+    return {"ok": True}
+
+
+# 화면. 맨 뒤에 둬서 위의 주소들이 먼저 잡히게 한다.
+app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")

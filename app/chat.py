@@ -1,0 +1,193 @@
+"""대화 서비스. 메시지를 저장하고, 두뇌에게 묻고, 답 조각을 보는 사람들에게 나눠 준다.
+
+답하기는 요청과 따로 도는 작업이다. 휴대폰 화면이 꺼져 연결이 끊겨도 답은 끝까지 받아 저장한다.
+다시 열면 이어서 볼 수 있다.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import AsyncIterator, Awaitable, Callable
+
+from app import db, persona
+from app.brain.base import Brain, Turn
+
+logger = logging.getLogger("mygpt.chat")
+
+TITLE_LENGTH = 30
+MAX_MESSAGE_CHARS = 8000
+MESSAGE_COLUMNS = "id, role, content, status, note, created_at"
+
+
+class ChatError(Exception):
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+class LiveTurn:
+    """답하는 중인 차례 하나."""
+
+    def __init__(self, conversation_id: int, assistant_id: int, user_message: dict, title: str):
+        self.conversation_id = conversation_id
+        self.assistant_id = assistant_id
+        self.user_message = user_message
+        self.title = title
+        self.parts: list[str] = []
+        self.watchers: set[asyncio.Queue] = set()
+        self.thread_id: str | None = None
+        self.task: asyncio.Task | None = None
+        self.finished = False
+
+    def publish(self, event: dict) -> None:
+        for queue in self.watchers:
+            queue.put_nowait(event)
+
+
+def conversation_of(user_id: int, conversation_id: int) -> dict:
+    """그 사람의 대화만 돌려준다. 남의 대화는 없는 것으로 본다."""
+    found = db.row("SELECT * FROM conversations WHERE id=? AND user_id=?", (conversation_id, user_id))
+    if not found:
+        raise ChatError("대화를 찾지 못했어요.", 404)
+    return found
+
+
+def list_conversations(user_id: int) -> list[dict]:
+    return db.rows(
+        "SELECT c.id, c.title, c.updated_at FROM conversations c WHERE c.user_id=? "
+        "AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id=c.id) ORDER BY c.updated_at DESC, c.id DESC",
+        (user_id,),
+    )
+
+
+def create_conversation(user_id: int) -> int:
+    stamp = db.now()
+    return db.run("INSERT INTO conversations(user_id, created_at, updated_at) VALUES(?, ?, ?)", (user_id, stamp, stamp))
+
+
+def messages_of(conversation_id: int) -> list[dict]:
+    return db.rows(f"SELECT {MESSAGE_COLUMNS} FROM messages WHERE conversation_id=? ORDER BY id", (conversation_id,))
+
+
+def message(message_id: int) -> dict | None:
+    return db.row(f"SELECT {MESSAGE_COLUMNS} FROM messages WHERE id=?", (message_id,))
+
+
+class ChatService:
+    def __init__(self, brain: Brain):
+        self.brain = brain
+        self.live: dict[int, LiveTurn] = {}
+        # 기억 쪽에서 끼워 넣는다. 없으면 아무 일도 하지 않는다.
+        self.memories_for: Callable[[int], Awaitable[list[str]]] | None = None
+        self.after_turn: Callable[[int, int], None] | None = None
+
+    async def send(self, user: dict, conversation_id: int, text: str) -> LiveTurn:
+        """사용자 말을 저장하고 답하기를 시작한다."""
+        text = (text or "").strip()
+        if not text:
+            raise ChatError("보낼 말을 적어 주세요.")
+        if len(text) > MAX_MESSAGE_CHARS:
+            raise ChatError(f"한 번에 {MAX_MESSAGE_CHARS}자까지 보낼 수 있어요.")
+        conversation = conversation_of(user["id"], conversation_id)
+        if conversation_id in self.live:
+            raise ChatError("아직 답하는 중이에요. 조금만 기다려 주세요.", 409)
+
+        history = [m for m in messages_of(conversation_id) if m["status"] in ("done", "stopped") and m["content"]]
+        stamp = db.now()
+        user_message_id = db.run(
+            "INSERT INTO messages(conversation_id, role, content, created_at) VALUES(?, 'user', ?, ?)", (conversation_id, text, stamp)
+        )
+        assistant_id = db.run(
+            "INSERT INTO messages(conversation_id, role, status, created_at) VALUES(?, 'assistant', 'streaming', ?)",
+            (conversation_id, stamp),
+        )
+        title = conversation["title"] or text.replace("\n", " ")[:TITLE_LENGTH]
+        db.run("UPDATE conversations SET title=?, updated_at=? WHERE id=?", (title, stamp, conversation_id))
+
+        user_message = {"id": user_message_id, "role": "user", "content": text, "status": "done", "note": "", "created_at": stamp}
+        live = LiveTurn(conversation_id, assistant_id, user_message, title)
+        self.live[conversation_id] = live
+        live.task = asyncio.create_task(self._run(live, user, conversation, text, history))
+        return live
+
+    async def _run(self, live: LiveTurn, user: dict, conversation: dict, text: str, history: list[dict]) -> None:
+        status, note = "error", "답하지 못했어요. 다시 해 주세요."
+        try:
+            # 이름·기억은 새 스레드를 만들 때만 쓰인다(첫 메시지이거나, 지난 스레드를 못 살렸을 때)
+            memories = await self.memories_for(user["id"]) if self.memories_for else []
+            turn = Turn(
+                text=text,
+                thread_id=conversation["thread_id"],
+                base_instructions=persona.base_instructions(),
+                developer_instructions=persona.developer_instructions(user, memories),
+                history=[{"role": m["role"], "content": m["content"]} for m in history],
+            )
+            async for event in self.brain.chat(turn):
+                kind = event["type"]
+                if kind == "thread":
+                    live.thread_id = event["id"]
+                    if event["id"] != conversation["thread_id"]:
+                        db.run("UPDATE conversations SET thread_id=? WHERE id=?", (event["id"], live.conversation_id))
+                elif kind == "delta":
+                    live.parts.append(event["text"])
+                    live.publish({"type": "delta", "text": event["text"]})
+                elif kind == "done":
+                    live.parts = [event["text"]]
+                    status, note = ("stopped", "") if event.get("interrupted") else ("done", "")
+                elif kind == "error":
+                    note = event["message"]
+        except asyncio.CancelledError:
+            note = "답하는 중에 앱이 꺼졌어요."
+            raise
+        except Exception:  # noqa: BLE001
+            logger.exception("답하는 중에 문제가 생겼어요")
+        finally:
+            db.run("UPDATE messages SET content=?, status=?, note=? WHERE id=?", ("".join(live.parts), status, note, live.assistant_id))
+            db.run("UPDATE conversations SET updated_at=? WHERE id=?", (db.now(), live.conversation_id))
+            live.finished = True
+            self.live.pop(live.conversation_id, None)
+            live.publish({"type": "error" if status == "error" else "done", "message": message(live.assistant_id)})
+            if status == "done" and self.after_turn:
+                try:
+                    self.after_turn(user["id"], live.conversation_id)
+                except Exception:  # noqa: BLE001
+                    logger.exception("답한 뒤 할 일을 하지 못했어요")
+
+    async def watch(self, live: LiveTurn, with_start: bool = False) -> AsyncIterator[dict]:
+        """답하는 중인 차례를 따라 본다. 지금까지 온 글부터 준다."""
+        queue: asyncio.Queue = asyncio.Queue()
+        live.watchers.add(queue)
+        try:
+            if with_start:
+                yield {"type": "start", "user_message": live.user_message, "assistant_id": live.assistant_id, "title": live.title}
+            yield {"type": "snapshot", "assistant_id": live.assistant_id, "text": "".join(live.parts)}
+            if live.finished:
+                saved = message(live.assistant_id)
+                yield {"type": "error" if saved and saved["status"] == "error" else "done", "message": saved}
+                return
+            while True:
+                event = await queue.get()
+                yield event
+                if event["type"] in ("done", "error"):
+                    return
+        finally:
+            live.watchers.discard(queue)
+
+    async def stop(self, user: dict, conversation_id: int) -> None:
+        conversation_of(user["id"], conversation_id)
+        live = self.live.get(conversation_id)
+        if live and live.thread_id:
+            await self.brain.interrupt(live.thread_id)
+
+    async def delete(self, user: dict, conversation_id: int) -> None:
+        conversation_of(user["id"], conversation_id)
+        if conversation_id in self.live:
+            raise ChatError("답하는 중인 대화는 지울 수 없어요.", 409)
+        db.run("DELETE FROM conversations WHERE id=?", (conversation_id,))
+
+    async def shutdown(self) -> None:
+        tasks = [live.task for live in self.live.values() if live.task]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)

@@ -1,0 +1,714 @@
+// My GPT 화면. 빌드 없이 그대로 도는 자바스크립트.
+
+const $ = (selector, root = document) => root.querySelector(selector);
+const el = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter((child) => child != null));
+  return node;
+};
+
+const state = {
+  user: null,
+  conversations: [],
+  currentId: null, // 열어 둔 대화. null이면 아직 만들지 않은 새 대화
+  streaming: false,
+  status: null,
+};
+
+// ---------------------------------------------------------------- 서버와 이야기하기
+
+class ApiError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function api(path, { method = "GET", body } = {}) {
+  const response = await fetch(path, {
+    method,
+    headers: body === undefined ? {} : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    credentials: "same-origin",
+  });
+  if (response.status === 401 && path !== "/api/login") {
+    showLogin();
+    throw new ApiError("로그인이 필요해요.", 401);
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new ApiError(data.message || "문제가 생겼어요. 잠시 뒤에 다시 해 주세요.", response.status);
+  return data;
+}
+
+// 답이 흘러나오는 응답(SSE)을 읽어 사건마다 handle을 부른다.
+async function readEvents(response, handle) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let cut;
+    while ((cut = buffer.indexOf("\n\n")) >= 0) {
+      const block = buffer.slice(0, cut);
+      buffer = buffer.slice(cut + 2);
+      for (const line of block.split("\n")) {
+        if (line.startsWith("data: ")) handle(JSON.parse(line.slice(6)));
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------- 글 꾸미기(아주 작은 마크다운)
+
+const escapeHtml = (text) => text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function inline(text) {
+  return escapeHtml(text)
+    .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+}
+
+function renderText(text) {
+  let html = "";
+  text.split("```").forEach((part, index) => {
+    if (index % 2) {
+      const code = part.replace(/^[^\n]*\n/, "").replace(/\n$/, "");
+      html += `<pre><code>${escapeHtml(code)}</code></pre>`;
+      return;
+    }
+    for (const block of part.split(/\n{2,}/)) {
+      const lines = block.split("\n").filter((line) => line.trim() !== "");
+      if (!lines.length) continue;
+      const bullets = lines.every((line) => /^\s*[-*•]\s+/.test(line));
+      const numbers = lines.every((line) => /^\s*\d+[.)]\s+/.test(line));
+      if (bullets || numbers) {
+        const items = lines.map((line) => `<li>${inline(line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, ""))}</li>`).join("");
+        html += bullets ? `<ul>${items}</ul>` : `<ol>${items}</ol>`;
+      } else {
+        html += `<p>${inline(lines.join("\n").replace(/^#{1,6}\s+/gm, ""))}</p>`;
+      }
+    }
+  });
+  return html;
+}
+
+// ---------------------------------------------------------------- 화면 바꾸기
+
+function showView(name) {
+  for (const view of ["chat", "memory", "settings"]) $(`#view-${view}`).hidden = view !== name;
+  closeDrawer();
+  if (name === "memory") openMemory();
+  if (name === "settings") openSettings();
+}
+
+function showLogin() {
+  stopLoginPolling();
+  $("#app").hidden = true;
+  $("#view-login").hidden = false;
+  $("#login-form [name=username]").focus();
+}
+
+function openDrawer() {
+  $("#drawer").classList.add("open");
+  $("#scrim").hidden = false;
+}
+
+function closeDrawer() {
+  $("#drawer").classList.remove("open");
+  $("#scrim").hidden = true;
+}
+
+function pageHeader(title) {
+  const back = el("button", { className: "icon", textContent: "←", ariaLabel: "대화로 돌아가기" });
+  back.onclick = () => showView("chat");
+  return el("header", { className: "bar" }, back, el("h1", { textContent: title }), el("span", { className: "icon" }));
+}
+
+// ---------------------------------------------------------------- 대화 목록
+
+function dayLabel(iso) {
+  const days = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(iso).setHours(0, 0, 0, 0)) / 86400000);
+  if (days <= 0) return "오늘";
+  if (days === 1) return "어제";
+  if (days < 7) return "이번 주";
+  return "그 전";
+}
+
+async function loadConversations() {
+  state.conversations = (await api("/api/conversations")).conversations;
+  const list = $("#conversation-list");
+  list.replaceChildren();
+  let label = "";
+  for (const conversation of state.conversations) {
+    const day = dayLabel(conversation.updated_at);
+    if (day !== label) list.append(el("div", { className: "day", textContent: (label = day) }));
+    const open = el("button", { className: "open", textContent: conversation.title || "새 대화" });
+    open.onclick = () => openConversation(conversation.id);
+    const remove = el("button", { className: "del", textContent: "✕", ariaLabel: `'${conversation.title}' 지우기` });
+    remove.onclick = () => deleteConversation(conversation);
+    list.append(el("div", { className: "conv" + (conversation.id === state.currentId ? " current" : "") }, open, remove));
+  }
+  if (!state.conversations.length) list.append(el("div", { className: "day", textContent: "아직 대화가 없어요" }));
+}
+
+async function deleteConversation(conversation) {
+  if (!confirm(`'${conversation.title}' 대화를 지울까요? 되돌릴 수 없어요.`)) return;
+  try {
+    await api(`/api/conversations/${conversation.id}`, { method: "DELETE" });
+  } catch (error) {
+    alert(error.message);
+    return;
+  }
+  if (conversation.id === state.currentId) newChat();
+  await loadConversations();
+}
+
+// ---------------------------------------------------------------- 대화 창
+
+const messagesBox = $("#messages");
+
+function nearBottom() {
+  return messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 120;
+}
+
+function scrollDown(force = false) {
+  if (force || nearBottom()) messagesBox.scrollTop = messagesBox.scrollHeight;
+}
+
+function showEmpty() {
+  const name = state.user ? state.user.name : "";
+  messagesBox.replaceChildren(
+    el("div", { className: "empty" }, el("img", { src: "/icon.svg", width: 64, height: 64, alt: "" }), el("p", { textContent: `${name}, 무슨 얘기 할까?` })),
+  );
+}
+
+function addMessage(message) {
+  $(".empty", messagesBox)?.remove();
+  const bubble = el("div", { className: "bubble" });
+  const node = el("div", { className: `msg ${message.role}` }, bubble);
+  node.dataset.id = message.id ?? "";
+  messagesBox.append(node);
+  paintMessage(node, message);
+  return node;
+}
+
+function paintMessage(node, message) {
+  const bubble = $(".bubble", node);
+  if (message.role === "user") {
+    bubble.textContent = message.content;
+    return;
+  }
+  bubble.innerHTML = renderText(message.content || "");
+  bubble.classList.toggle("typing", message.status === "streaming");
+  $(".note", node)?.remove();
+  if (message.status === "error") {
+    bubble.append(el("div", { className: "note", textContent: message.note || "답하지 못했어요." }));
+  } else if (message.status === "stopped") {
+    bubble.append(el("div", { className: "small", textContent: "여기서 멈췄어요." }));
+  }
+}
+
+function setStreaming(on) {
+  state.streaming = on;
+  const send = $("#send");
+  send.textContent = on ? "■" : "↑";
+  send.classList.toggle("stop", on);
+  send.ariaLabel = on ? "멈추기" : "보내기";
+  send.type = on ? "button" : "submit";
+}
+
+function newChat() {
+  state.currentId = null;
+  $("#chat-title").textContent = "새 대화";
+  showEmpty();
+  showView("chat");
+  loadConversations().catch(() => {});
+  $("#input").focus();
+}
+
+async function openConversation(id) {
+  showView("chat");
+  let data;
+  try {
+    data = await api(`/api/conversations/${id}`);
+  } catch (error) {
+    if (error.status === 404) newChat();
+    return;
+  }
+  state.currentId = id;
+  $("#chat-title").textContent = data.title || "새 대화";
+  messagesBox.replaceChildren();
+  if (!data.messages.length) showEmpty();
+  let last = null;
+  for (const message of data.messages) last = addMessage(message);
+  scrollDown(true);
+  loadConversations().catch(() => {});
+  if (data.live && last) followLive(id, last);
+}
+
+// 답 조각을 받아 말풍선에 그린다. 조각마다 다시 그리지 않고 화면 한 번에 한 번만.
+function streamPainter(node) {
+  const message = { role: "assistant", content: "", status: "streaming" };
+  let waiting = false;
+  const paint = () => {
+    waiting = false;
+    const stick = nearBottom();
+    paintMessage(node, message);
+    if (stick) scrollDown(true);
+  };
+  return {
+    handle(event) {
+      if (event.type === "snapshot") message.content = event.text;
+      else if (event.type === "delta") message.content += event.text;
+      else if (event.type === "done" || event.type === "error") Object.assign(message, event.message);
+      else return;
+      if (event.type === "done" || event.type === "error") paint();
+      else if (!waiting) {
+        waiting = true;
+        requestAnimationFrame(paint);
+      }
+    },
+    fail(note) {
+      Object.assign(message, { status: "error", note });
+      paint();
+    },
+  };
+}
+
+async function followLive(id, node) {
+  setStreaming(true);
+  const painter = streamPainter(node);
+  try {
+    const response = await fetch(`/api/conversations/${id}/stream`, { credentials: "same-origin" });
+    if (response.ok) await readEvents(response, (event) => state.currentId === id && painter.handle(event));
+    else if (state.currentId === id) await openConversation(id);
+  } catch {
+    /* 연결이 끊기면 아래에서 다시 읽는다 */
+  }
+  setStreaming(false);
+  refreshStatus();
+}
+
+async function sendMessage(text) {
+  if (state.streaming) return;
+  setStreaming(true);
+  let id = state.currentId;
+  const userNode = addMessage({ role: "user", content: text });
+  const node = addMessage({ role: "assistant", content: "", status: "streaming" });
+  scrollDown(true);
+  const painter = streamPainter(node);
+  let finished = false;
+  try {
+    if (id == null) {
+      id = (await api("/api/conversations", { method: "POST" })).id;
+      state.currentId = id;
+    }
+    const response = await fetch(`/api/conversations/${id}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+      credentials: "same-origin",
+    });
+    if (response.status === 401) {
+      showLogin();
+      throw new ApiError("로그인이 필요해요.", 401);
+    }
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new ApiError(data.message || "보내지 못했어요.", response.status);
+    }
+    await readEvents(response, (event) => {
+      if (event.type === "start") {
+        userNode.dataset.id = event.user_message.id;
+        node.dataset.id = event.assistant_id;
+        if (state.currentId === id) $("#chat-title").textContent = event.title;
+      }
+      if (event.type === "done" || event.type === "error") finished = true;
+      if (state.currentId === id) painter.handle(event);
+    });
+    if (!finished && state.currentId === id) await openConversation(id); // 연결이 중간에 끊겼다. 저장된 것을 다시 읽는다.
+  } catch (error) {
+    if (!finished) {
+      if (error instanceof ApiError) painter.fail(error.message);
+      else if (state.currentId === id && id != null) await openConversation(id).catch(() => painter.fail("연결이 끊겼어요."));
+      else painter.fail("연결이 끊겼어요. 다시 해 주세요.");
+    }
+  }
+  setStreaming(false);
+  loadConversations().catch(() => {});
+  refreshStatus();
+}
+
+// ---------------------------------------------------------------- 한도·두뇌 상태
+
+function resetText(seconds) {
+  if (!seconds) return "";
+  const left = seconds * 1000 - Date.now();
+  if (left <= 0) return "";
+  const hours = Math.floor(left / 3600000);
+  if (hours >= 24) return `${Math.floor(hours / 24)}일 뒤 다시 참`;
+  if (hours >= 1) return `${hours}시간 뒤 다시 참`;
+  return `${Math.max(1, Math.round(left / 60000))}분 뒤 다시 참`;
+}
+
+async function refreshStatus() {
+  let data;
+  try {
+    data = await api("/api/status");
+  } catch {
+    return;
+  }
+  state.status = data;
+  const limits = $("#limits");
+  limits.replaceChildren();
+  if (data.limits) {
+    const piece = (label, item) => {
+      if (!item || item.used_percent == null) return null;
+      return el("span", { className: item.used_percent >= 80 ? "warn" : "", textContent: `${label} ${Math.round(item.used_percent)}% 씀` });
+    };
+    const parts = [piece("5시간 한도", data.limits.five_hours), piece("주간 한도", data.limits.week)].filter(Boolean);
+    parts.forEach((part, index) => limits.append(index ? " · " : "", part));
+  }
+  const notice = $("#notice");
+  const brain = data.brain;
+  if (brain.ok) {
+    notice.hidden = true;
+    return;
+  }
+  notice.hidden = false;
+  notice.replaceChildren(brain.problem || (brain.logged_in ? "두뇌가 준비되지 않았어요." : "코덱스 로그인이 필요해요."));
+  if (state.user.is_admin) {
+    const open = el("button", { textContent: "설정 열기" });
+    open.onclick = () => showView("settings");
+    notice.append(" ", open);
+  } else {
+    notice.append(" 관리자에게 알려 주세요.");
+  }
+}
+
+// ---------------------------------------------------------------- 기억
+
+async function openMemory() {
+  const view = $("#view-memory");
+  const page = el("div", { className: "page" });
+  view.replaceChildren(pageHeader("기억"), page);
+  let data;
+  try {
+    data = await api("/api/memories");
+  } catch (error) {
+    page.append(el("p", { className: "help", textContent: error.message }));
+    return;
+  }
+  page.append(
+    el("p", { className: "help", textContent: `대화하면서 ${state.user.name}에 대해 알게 된 것을 적어 둬요. 새 대화를 시작할 때 이걸 읽고 시작해요. 다른 사람에게는 보이지 않아요.` }),
+  );
+
+  const input = el("textarea", { className: "field", rows: 2, placeholder: "직접 알려 주기 (예: 나는 매운 걸 못 먹어)", maxLength: 300 });
+  const add = el("button", { className: "primary", textContent: "더하기" });
+  add.onclick = async () => {
+    if (!input.value.trim()) return;
+    await api("/api/memories", { method: "POST", body: { content: input.value } }).catch((error) => alert(error.message));
+    openMemory();
+  };
+  page.append(el("div", { className: "box" }, input, el("div", { className: "row" }, add)));
+
+  page.append(el("h2", { textContent: `기억하고 있는 것 ${data.memories.length}개` }));
+  const box = el("div", { className: "box" });
+  if (!data.memories.length) box.append(el("p", { className: "small", textContent: "아직 없어요. 대화를 나누면 쌓여요." }));
+  for (const memory of data.memories) box.append(memoryRow(memory));
+  page.append(box);
+
+  const tidy = el("button", { className: "plain", textContent: "지금 기억 정리하기" });
+  const tidyNote = el("span", { className: "small" });
+  tidy.onclick = async () => {
+    tidy.disabled = true;
+    tidyNote.textContent = "최근 대화를 읽고 있어요…";
+    try {
+      const result = await api("/api/memories/tidy", { method: "POST" });
+      if (result.changed) return openMemory();
+      tidyNote.textContent = "새로 기억할 것이 없었어요.";
+    } catch (error) {
+      tidyNote.textContent = error.message;
+    }
+    tidy.disabled = false;
+  };
+  page.append(el("h2", { textContent: "기억 정리" }));
+  page.append(el("p", { className: "help", textContent: "보통은 대화가 잠시 멈추면 알아서 정리해요. 바로 하고 싶을 때 눌러요(한도를 조금 써요)." }));
+  page.append(el("div", { className: "row" }, tidy, tidyNote));
+}
+
+function memoryRow(memory) {
+  const row = el("div", { className: "memory" });
+  const show = () => {
+    const edit = el("button", { className: "link", textContent: "고치기" });
+    const remove = el("button", { className: "link danger", textContent: "지우기" });
+    edit.onclick = () => {
+      const input = el("textarea", { className: "field", rows: 2, value: memory.content, maxLength: 300 });
+      const save = el("button", { className: "link", textContent: "저장" });
+      save.onclick = async () => {
+        try {
+          await api(`/api/memories/${memory.id}`, { method: "PATCH", body: { content: input.value } });
+          memory.content = input.value.trim();
+          show();
+        } catch (error) {
+          alert(error.message);
+        }
+      };
+      row.replaceChildren(input, save);
+      input.focus();
+    };
+    remove.onclick = async () => {
+      if (!confirm("이 기억을 지울까요?")) return;
+      await api(`/api/memories/${memory.id}`, { method: "DELETE" }).catch((error) => alert(error.message));
+      openMemory();
+    };
+    row.replaceChildren(el("div", { className: "text", textContent: memory.content }), edit, remove);
+  };
+  show();
+  return row;
+}
+
+// ---------------------------------------------------------------- 설정
+
+let loginTimer = null;
+
+function stopLoginPolling() {
+  clearInterval(loginTimer);
+  loginTimer = null;
+}
+
+async function openSettings() {
+  stopLoginPolling();
+  const view = $("#view-settings");
+  const page = el("div", { className: "page" });
+  view.replaceChildren(pageHeader("설정"), page);
+  const admin = state.user.is_admin;
+
+  // 한도
+  page.append(el("h2", { textContent: "사용 한도" }));
+  const limitBox = el("div", { className: "box" }, el("p", { className: "small", textContent: "불러오는 중…" }));
+  page.append(limitBox);
+  api("/api/status")
+    .then((data) => {
+      state.status = data;
+      limitBox.replaceChildren();
+      const meter = (label, item) => {
+        if (!item || item.used_percent == null) return;
+        const used = Math.round(item.used_percent);
+        const bar = el("div", { className: "meter" }, el("i", { style: `width:${Math.min(100, used)}%` }));
+        limitBox.append(el("div", {}, el("div", { className: "row" }, el("span", { className: "grow", textContent: `${label} ${used}% 씀` }), el("span", { className: "small", textContent: resetText(item.resets_at) })), bar));
+      };
+      if (data.limits) {
+        meter("5시간 한도", data.limits.five_hours);
+        meter("주간 한도", data.limits.week);
+        limitBox.append(el("p", { className: "small", textContent: "같은 계정을 쓰는 다른 앱(써봄 글쓰기)과 나눠 써요." }));
+      } else {
+        limitBox.append(el("p", { className: "small", textContent: "한도를 읽지 못했어요. 코덱스 로그인을 확인해 주세요." }));
+      }
+      if (admin) paintCodex(codexBox, data.brain);
+    })
+    .catch((error) => limitBox.replaceChildren(el("p", { className: "small", textContent: error.message })));
+
+  // 성격
+  let codexBox = null;
+  if (admin) {
+    page.append(el("h2", { textContent: "성격" }));
+    page.append(el("p", { className: "help", textContent: "어떤 말투와 태도로 대화할지 적어요. 새 대화부터 바뀌어요." }));
+    const text = el("textarea", { className: "field", rows: 9, maxLength: 4000 });
+    const note = el("span", { className: "small" });
+    const save = el("button", { className: "primary", textContent: "저장" });
+    const reset = el("button", { className: "plain", textContent: "처음 글로" });
+    let original = "";
+    api("/api/settings").then((data) => {
+      text.value = data.personality;
+      original = data.default_personality;
+    });
+    save.onclick = async () => {
+      try {
+        await api("/api/settings/personality", { method: "PUT", body: { text: text.value } });
+        note.textContent = "저장했어요. 새 대화부터 바뀌어요.";
+      } catch (error) {
+        note.textContent = error.message;
+      }
+    };
+    reset.onclick = () => {
+      text.value = original;
+      note.textContent = "처음 글을 불러왔어요. [저장]을 눌러야 바뀌어요.";
+    };
+    page.append(el("div", { className: "box" }, text, el("div", { className: "row" }, save, reset, note)));
+
+    page.append(el("h2", { textContent: "코덱스 계정 (두뇌)" }));
+    page.append(el("p", { className: "help", textContent: "대화에 쓰는 ChatGPT 계정이에요. API 키 없이 계정 로그인으로 써요." }));
+    codexBox = el("div", { className: "box" }, el("p", { className: "small", textContent: "불러오는 중…" }));
+    page.append(codexBox);
+  }
+
+  // 내 계정
+  page.append(el("h2", { textContent: "내 계정" }));
+  const current = el("input", { type: "password", placeholder: "지금 비밀번호", autocomplete: "current-password" });
+  const next = el("input", { type: "password", placeholder: "새 비밀번호 (8자 이상)", autocomplete: "new-password" });
+  const passwordNote = el("span", { className: "small" });
+  const change = el("button", { className: "plain", textContent: "비밀번호 바꾸기" });
+  change.onclick = async () => {
+    try {
+      await api("/api/password", { method: "POST", body: { current: current.value, new: next.value } });
+      current.value = next.value = "";
+      passwordNote.textContent = "바꿨어요. 다른 기기는 로그아웃됐어요.";
+    } catch (error) {
+      passwordNote.textContent = error.message;
+    }
+  };
+  const logout = el("button", { className: "plain danger", textContent: "이 기기에서 로그아웃" });
+  logout.onclick = async () => {
+    await api("/api/logout", { method: "POST" }).catch(() => {});
+    location.reload();
+  };
+  page.append(
+    el("div", { className: "box" }, el("div", { textContent: `${state.user.name} (${state.user.username})` }), current, next, el("div", { className: "row" }, change, passwordNote)),
+    el("div", { className: "row", style: "margin-top:14px" }, logout),
+  );
+}
+
+function paintCodex(box, brain) {
+  if (!box) return;
+  box.replaceChildren();
+  if (brain.logged_in && brain.account) {
+    box.append(el("div", { textContent: `로그인됨: ${brain.account.email || "계정"} (${brain.account.plan || "?"})` }));
+  } else {
+    box.append(el("div", { textContent: "로그인되어 있지 않아요." }));
+  }
+  if (brain.problem) box.append(el("div", { className: "note", textContent: brain.problem }));
+  const area = el("div", {});
+  const login = el("button", { className: "primary", textContent: brain.logged_in ? "다른 계정으로 로그인" : "코덱스 로그인" });
+  login.onclick = async () => {
+    if (brain.logged_in && !confirm("지금 계정 대신 다른 계정으로 로그인할까요? 로그인을 마치면 바뀌어요.")) return;
+    login.disabled = true;
+    try {
+      paintLogin(area, await api("/api/codex/login", { method: "POST" }));
+      loginTimer = setInterval(async () => {
+        const current = await api("/api/codex/login").catch(() => null);
+        if (!current) return;
+        paintLogin(area, current);
+        if (current.status !== "waiting") {
+          stopLoginPolling();
+          if (current.status === "done") {
+            await refreshStatus();
+            openSettings();
+          }
+          login.disabled = false;
+        }
+      }, 3000);
+    } catch (error) {
+      area.replaceChildren(el("div", { className: "note", textContent: error.message }));
+      login.disabled = false;
+    }
+  };
+  const row = el("div", { className: "row" }, login);
+  if (brain.logged_in) {
+    const out = el("button", { className: "plain danger", textContent: "코덱스 로그아웃" });
+    out.onclick = async () => {
+      if (!confirm("코덱스에서 로그아웃할까요? 다시 로그인하기 전까지 대화할 수 없어요.")) return;
+      await api("/api/codex/logout", { method: "POST" }).catch((error) => alert(error.message));
+      await refreshStatus();
+      openSettings();
+    };
+    row.append(out);
+  }
+  box.append(row, area);
+}
+
+function paintLogin(area, login) {
+  area.replaceChildren();
+  if (login.status === "waiting") {
+    const link = el("a", { href: login.url, target: "_blank", rel: "noopener", textContent: login.url });
+    const cancel = el("button", { className: "link", textContent: "그만두기" });
+    cancel.onclick = async () => {
+      stopLoginPolling();
+      await api("/api/codex/login", { method: "DELETE" }).catch(() => {});
+      openSettings();
+    };
+    area.append(
+      el("p", { className: "small", textContent: "1) 아래 주소를 열어 ChatGPT 계정으로 로그인하고  2) 이 코드를 넣어 주세요. 15분 안에 해야 해요." }),
+      el("p", {}, link),
+      el("div", { className: "code", textContent: login.code }),
+      el("div", { className: "row" }, el("span", { className: "small grow", textContent: "기다리는 중…" }), cancel),
+    );
+  } else if (login.message) {
+    area.append(el("p", { className: login.status === "done" ? "small" : "note", textContent: login.message }));
+  }
+}
+
+// ---------------------------------------------------------------- 시작
+
+const input = $("#input");
+
+function fitInput() {
+  input.style.height = "auto";
+  input.style.height = `${input.scrollHeight}px`;
+}
+
+input.addEventListener("input", fitInput);
+input.addEventListener("keydown", (event) => {
+  // 한글을 조합하는 중의 Enter는 보내지 않는다. 휴대폰에서는 Enter가 줄바꿈이다.
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+  if (matchMedia("(pointer: coarse)").matches) return;
+  event.preventDefault();
+  $("#composer").requestSubmit();
+});
+
+$("#composer").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const text = input.value.trim();
+  if (!text || state.streaming) return;
+  input.value = "";
+  fitInput();
+  sendMessage(text);
+});
+
+$("#send").addEventListener("click", () => {
+  if (state.streaming && state.currentId != null) api(`/api/conversations/${state.currentId}/stop`, { method: "POST" }).catch(() => {});
+});
+
+$("#menu").onclick = openDrawer;
+$("#drawer-close").onclick = closeDrawer;
+$("#scrim").onclick = closeDrawer;
+$("#new-chat").onclick = newChat;
+$("#new-chat-2").onclick = newChat;
+for (const button of document.querySelectorAll("[data-view]")) button.onclick = () => showView(button.dataset.view);
+
+$("#login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  $("#login-error").textContent = "";
+  try {
+    await api("/api/login", { method: "POST", body: { username: form.username.value, password: form.password.value } });
+    form.password.value = "";
+    start();
+  } catch (error) {
+    $("#login-error").textContent = error.message;
+  }
+});
+
+// 다른 앱에 다녀오면 답이 끝났을 수 있다. 다시 읽는다.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && state.user && !state.streaming && state.currentId != null && !$("#view-chat").hidden) {
+    openConversation(state.currentId);
+  }
+});
+
+async function start() {
+  try {
+    state.user = (await api("/api/me")).user;
+  } catch {
+    return; // 로그인 화면이 떠 있다
+  }
+  $("#view-login").hidden = true;
+  $("#app").hidden = false;
+  $("#who").textContent = state.user.name;
+  newChat();
+  refreshStatus();
+}
+
+start();
