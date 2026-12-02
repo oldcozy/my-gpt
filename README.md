@@ -11,7 +11,7 @@ PowerShell에서, 이 폴더(`D:\dev\my-gpt`)에서:
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements-dev.txt
 
-# 2) 처음 한 번: 계정 만들기 (비밀번호는 물어볼 때 직접 친다. 8자 이상)
+# 2) 처음 한 번: 계정 만들기 (비밀번호는 물어볼 때 직접 친다.)
 .venv\Scripts\python -m app.manage add-user me --name 나 --admin
 .venv\Scripts\python -m app.manage add-user seul --name Seul
 

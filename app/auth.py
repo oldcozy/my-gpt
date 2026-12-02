@@ -21,7 +21,7 @@ from app.config import get_settings
 
 COOKIE = "mygpt_session"
 SESSION_DAYS = 180  # 이만큼 안 쓰면 그 기기는 로그아웃된다
-MIN_PASSWORD = 8
+MIN_PASSWORD = 1  # 빈 비밀번호만 막는다(사용자가 길이 제한을 없애 달라고 함)
 SCRYPT_N, SCRYPT_R, SCRYPT_P = 2**14, 8, 1
 MAX_FAILS = 5  # 이만큼 틀리면
 LOCK_SECONDS = 600  # 이 시간 동안 잠근다
@@ -62,7 +62,7 @@ _DUMMY_HASH = hash_password(secrets.token_urlsafe(16))  # 없는 아이디일 �
 
 def check_new_password(password: str) -> None:
     if len(password) < MIN_PASSWORD:
-        raise AuthError(f"비밀번호는 {MIN_PASSWORD}자 이상이어야 해요.", 400)
+        raise AuthError("비밀번호를 적어 주세요.", 400)
 
 
 # ---------------------------------------------------------------- 계정

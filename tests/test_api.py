@@ -40,7 +40,9 @@ def test_two_devices_stay_logged_in(clients):
 def test_password_change_logs_out_other_devices(clients):
     phone, laptop = clients("seul"), clients("seul")
     assert phone.post("/api/password", json={"current": "wrong-password", "new": "new-password-2"}).status_code == 400
-    assert phone.post("/api/password", json={"current": PASSWORD, "new": "short"}).status_code == 400
+    assert phone.post("/api/password", json={"current": PASSWORD, "new": ""}).status_code == 400  # 빈 것만 막는다
+    assert phone.post("/api/password", json={"current": PASSWORD, "new": "a"}).status_code == 200  # 길이 제한은 없다
+    assert phone.post("/api/password", json={"current": "a", "new": PASSWORD}).status_code == 200
     assert phone.post("/api/password", json={"current": PASSWORD, "new": "new-password-2"}).status_code == 200
     assert phone.get("/api/me").status_code == 200
     assert laptop.get("/api/me").status_code == 401

@@ -47,7 +47,7 @@
 
 ```powershell
 cd D:\dev\my-gpt
-.venv\Scripts\python -m app.manage add-user me --name 나 --admin    # 비밀번호를 물어본다(8자 이상)
+.venv\Scripts\python -m app.manage add-user me --name 나 --admin    # 비밀번호를 물어본다
 .venv\Scripts\python -m app.manage add-user seul --name Seul
 .venv\Scripts\python -m app
 ```

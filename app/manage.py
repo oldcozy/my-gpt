@@ -19,7 +19,7 @@ from app.config import get_settings
 def ask_password(from_stdin: bool) -> str:
     if from_stdin:  # 자동 시험용. 사람은 쓰지 않는다.
         return sys.stdin.readline().rstrip("\r\n")
-    first = getpass.getpass("새 비밀번호(8자 이상): ")
+    first = getpass.getpass("새 비밀번호: ")
     if first != getpass.getpass("한 번 더: "):
         raise SystemExit("두 번 친 것이 서로 달라요.")
     return first

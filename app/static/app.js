@@ -548,7 +548,7 @@ async function openSettings() {
   // 내 계정
   page.append(el("h2", { textContent: "내 계정" }));
   const current = el("input", { type: "password", placeholder: "지금 비밀번호", autocomplete: "current-password" });
-  const next = el("input", { type: "password", placeholder: "새 비밀번호 (8자 이상)", autocomplete: "new-password" });
+  const next = el("input", { type: "password", placeholder: "새 비밀번호", autocomplete: "new-password" });
   const passwordNote = el("span", { className: "small" });
   const change = el("button", { className: "plain", textContent: "비밀번호 바꾸기" });
   change.onclick = async () => {
