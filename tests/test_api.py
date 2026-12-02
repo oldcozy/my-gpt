@@ -1,0 +1,116 @@
+from tests.conftest import PASSWORD, events
+
+
+def test_health_needs_no_login(clients):
+    assert clients().get("/health").json() == {"ok": True}
+
+
+def test_api_needs_login(clients):
+    client = clients()
+    for path in ("/api/me", "/api/conversations", "/api/status"):
+        assert client.get(path).status_code == 401, path
+    assert client.post("/api/conversations").status_code == 401
+
+
+def test_login_and_wrong_password(clients):
+    client = clients()
+    assert client.post("/api/login", json={"username": "me", "password": "wrong-password"}).status_code == 401
+    assert client.post("/api/login", json={"username": "nobody", "password": PASSWORD}).status_code == 401
+    assert client.post("/api/login", json={"username": "ME", "password": PASSWORD}).status_code == 200
+    me = client.get("/api/me").json()["user"]
+    assert me == {"id": 1, "username": "me", "name": "나", "is_admin": True}
+
+
+def test_login_locks_after_many_failures(clients):
+    client = clients()
+    for _ in range(5):
+        assert client.post("/api/login", json={"username": "seul", "password": "wrong-password"}).status_code == 401
+    assert client.post("/api/login", json={"username": "seul", "password": PASSWORD}).status_code == 429
+
+
+def test_two_devices_stay_logged_in(clients):
+    phone, laptop = clients("me"), clients("me")
+    assert phone.get("/api/me").status_code == 200
+    assert laptop.get("/api/me").status_code == 200
+    phone.post("/api/logout")
+    assert phone.get("/api/me").status_code == 401
+    assert laptop.get("/api/me").status_code == 200  # 다른 기기는 그대로
+
+
+def test_password_change_logs_out_other_devices(clients):
+    phone, laptop = clients("seul"), clients("seul")
+    assert phone.post("/api/password", json={"current": "wrong-password", "new": "new-password-2"}).status_code == 400
+    assert phone.post("/api/password", json={"current": PASSWORD, "new": "short"}).status_code == 400
+    assert phone.post("/api/password", json={"current": PASSWORD, "new": "new-password-2"}).status_code == 200
+    assert phone.get("/api/me").status_code == 200
+    assert laptop.get("/api/me").status_code == 401
+
+
+def test_cross_site_requests_are_refused(clients):
+    client = clients("me")
+    assert client.post("/api/conversations", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+    assert client.post("/api/conversations", headers={"Origin": "https://evil.example"}).status_code == 403
+    assert client.post("/api/conversations", headers={"Sec-Fetch-Site": "same-origin"}).status_code == 200
+
+
+def test_send_message_streams_and_saves(clients, brain):
+    client = clients("me")
+    conversation_id = client.post("/api/conversations").json()["id"]
+    assert client.get("/api/conversations").json()["conversations"] == []  # 빈 대화는 목록에 없다
+    response = client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "안녕, 반가워"})
+    assert response.headers["content-type"].startswith("text/event-stream")
+    got = events(response)
+    assert got[0]["type"] == "start" and got[-1]["type"] == "done"
+    assert got[-1]["message"]["content"] == "들었어: 안녕, 반가워"
+
+    saved = client.get(f"/api/conversations/{conversation_id}").json()
+    assert saved["title"] == "안녕, 반가워"
+    assert [(m["role"], m["status"]) for m in saved["messages"]] == [("user", "done"), ("assistant", "done")]
+    assert saved["live"] is False
+
+    # 이어 가면 같은 스레드를 쓴다
+    client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "또 왔어"})
+    assert brain.turns[1].thread_id == "fake-1"
+    assert [m["content"] for m in brain.turns[1].history] == ["안녕, 반가워", "들었어: 안녕, 반가워"]
+    assert [c["id"] for c in client.get("/api/conversations").json()["conversations"]] == [conversation_id]
+
+
+def test_brain_failure_is_saved_as_error(clients, brain):
+    client = clients("me")
+    conversation_id = client.post("/api/conversations").json()["id"]
+    brain.fail = True
+    got = events(client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "안녕"}))
+    assert got[-1]["type"] == "error"
+    assert got[-1]["message"]["note"] == "두뇌가 답하지 못했어요."
+    # 실패한 답은 다음 차례의 지난 대화에 넣지 않는다
+    brain.fail = False
+    client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "다시"})
+    assert [m["content"] for m in brain.turns[-1].history] == ["안녕"]
+
+
+def test_people_cannot_see_each_others_conversations(clients):
+    me, seul = clients("me"), clients("seul")
+    conversation_id = me.post("/api/conversations").json()["id"]
+    me.post(f"/api/conversations/{conversation_id}/messages", json={"text": "비밀 이야기"})
+    assert seul.get("/api/conversations").json()["conversations"] == []
+    assert seul.get(f"/api/conversations/{conversation_id}").status_code == 404
+    assert seul.post(f"/api/conversations/{conversation_id}/messages", json={"text": "끼어들기"}).status_code == 404
+    assert seul.delete(f"/api/conversations/{conversation_id}").status_code == 404
+    assert seul.patch(f"/api/conversations/{conversation_id}", json={"title": "x"}).status_code == 404
+    assert seul.get(f"/api/conversations/{conversation_id}/stream").status_code == 404
+
+
+def test_delete_conversation(clients):
+    client = clients("me")
+    conversation_id = client.post("/api/conversations").json()["id"]
+    client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "안녕"})
+    assert client.delete(f"/api/conversations/{conversation_id}").status_code == 200
+    assert client.get(f"/api/conversations/{conversation_id}").status_code == 404
+
+
+def test_status_hides_account_from_non_admin(clients):
+    assert "account" in clients("me").get("/api/status").json()["brain"]
+    data = clients("seul").get("/api/status").json()
+    assert "account" not in data["brain"]
+    assert data["limits"]["five_hours"]["used_percent"] == 12
+    assert data["limits"]["week"]["used_percent"] == 34

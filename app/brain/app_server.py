@@ -45,8 +45,9 @@ def friendly_error(message: str) -> str:
 class AppServerBrain:
     name = "app-server"
 
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, command: list[str] | None = None):
         self.settings = settings
+        self._fixed_command = command  # 시험에서 가짜 서버를 끼울 때만 쓴다
         self._proc: subprocess.Popen | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._start_lock: asyncio.Lock | None = None
@@ -69,6 +70,8 @@ class AppServerBrain:
         return self._proc is not None and self._proc.poll() is None
 
     def _command(self) -> list[str]:
+        if self._fixed_command:
+            return list(self._fixed_command)
         exe = shutil.which(self.settings.codex_bin)
         if not exe:
             raise BrainError("코덱스 실행 파일을 찾지 못했어요.")

@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator
 
-from fastapi import Body, Depends, FastAPI, Request
+from fastapi import Body, Depends, FastAPI, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -53,8 +53,23 @@ app = FastAPI(title="My GPT", lifespan=lifespan, docs_url=None, redoc_url=None, 
 
 
 @app.exception_handler(ChatError)
-async def chat_error(_: Request, exc: ChatError) -> JSONResponse:
-    return JSONResponse({"message": str(exc)}, status_code=exc.status)
+@app.exception_handler(auth.AuthError)
+async def friendly_error(_: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse({"message": str(exc)}, status_code=exc.status)  # type: ignore[attr-defined]
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    """바꾸는 요청은 우리 화면에서 온 것만 받는다. 화면 파일은 늘 새것을 확인하게 한다."""
+    if request.method not in ("GET", "HEAD", "OPTIONS") and not auth.same_site(request):
+        return JSONResponse({"message": "다른 곳에서 온 요청은 받지 않아요."}, status_code=403)
+    response = await call_next(request)
+    if not request.url.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-cache")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    return response
 
 
 def service(request: Request) -> ChatService:
@@ -100,9 +115,36 @@ async def health() -> dict:
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- 로그인
+
+
+@app.post("/api/login")
+async def login(request: Request, response: Response, username: str = Body(), password: str = Body()) -> dict:
+    user, token = auth.login(username, password, device=request.headers.get("user-agent", ""))
+    auth.set_cookie(response, token)
+    return {"user": auth.public(user)}
+
+
+@app.post("/api/logout")
+async def logout(request: Request, response: Response) -> dict:
+    auth.logout(request, response)
+    return {"ok": True}
+
+
 @app.get("/api/me")
 async def me(user: dict = Depends(auth.current_user)) -> dict:
     return {"user": auth.public(user)}
+
+
+@app.post("/api/password")
+async def change_password(
+    request: Request, current: str = Body(), new: str = Body(), user: dict = Depends(auth.current_user)
+) -> dict:
+    stored = db.row("SELECT password_hash FROM users WHERE id=?", (user["id"],))
+    if not stored or not auth.verify_password(current, stored["password_hash"]):
+        raise auth.AuthError("지금 비밀번호가 맞지 않아요.", 400)
+    auth.set_password(user["id"], new, keep_token_hash=auth.current_token_hash(request))
+    return {"ok": True}
 
 
 @app.get("/api/status")
