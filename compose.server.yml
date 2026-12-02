@@ -1,0 +1,28 @@
+# 서버 노트북 전용 덧붙임(docs/SERVER.md).
+# 서버 .env에 COMPOSE_FILE=compose.yml:compose.server.yml 을 넣으면 `docker compose ...`만으로 이 조합을 쓴다.
+# 메모리 한도는 램 12GB 노트북(루다·써봄과 같이 씀) 기준 추정치다. 재 보고 고친다.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  my-gpt:
+    logging: *logging
+    # 파이썬 백엔드 + 코덱스 App Server(자식 프로세스) 하나
+    mem_limit: 512m
+
+  # 바깥 접속: Cloudflare Tunnel. .env에 CLOUDFLARE_TUNNEL_TOKEN과 COMPOSE_PROFILES=tunnel을 넣어야 뜬다.
+  # 터널의 공개 호스트 이름은 Cloudflare 화면에서 http://my-gpt:8200 으로 잡고, Access로 본인·Seul만 들어오게 한다.
+  cloudflared:
+    image: cloudflare/cloudflared:2026.10.2
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      - my-gpt
+    logging: *logging
+    mem_limit: 128m

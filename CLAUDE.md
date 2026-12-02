@@ -68,4 +68,19 @@ python -m venv .venv
 
 # 자동 시험 (코덱스를 부르지 않는다)
 .venv\Scripts\python -m pytest -q
+
+# 진짜 코덱스를 불러 보는 손 시험 (한도를 쓴다)
+.venv\Scripts\python -m tests.live_brain "안녕" "dir 명령을 실행해 줘"
 ```
+
+### 개발 PC에서 진짜 코덱스로 시험할 때
+
+앱 전용 폴더(`data\codex-home`)에 코덱스 로그인이 되어 있으면 그대로 쓴다(화면의 [코덱스 로그인]).
+아직 로그인 전이라면, 이 PC의 기본 코덱스 폴더를 **시험할 때만** 빌려 쓸 수 있다. 기본 폴더에는 도구 서버가 붙어 있어
+그대로는 안전장치가 대화를 거절하므로, 설정 파일에 직접 적힌 도구 서버를 꺼 줘야 한다(환경 변수로만 주고 `.env`에 남기지 않는다):
+
+```sh
+MYGPT_CODEX_HOME="C:/Users/<사용자>/.codex" MYGPT_CODEX_EXTRA_CONFIG="mcp_servers.node_repl.enabled=false" python -m tests.live_brain "안녕"
+```
+
+이렇게 하면 시험 대화가 그 PC의 코덱스 기록에 남는다. 운영에서는 절대 이렇게 쓰지 않는다.

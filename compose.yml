@@ -1,0 +1,30 @@
+# My GPT 컨테이너. 켜기: docker compose up -d --build
+# 서버에서는 compose.server.yml을 합쳐 쓴다(docs/SERVER.md).
+services:
+  my-gpt:
+    build: .
+    image: my-gpt:latest
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      MYGPT_HOST: 0.0.0.0
+      MYGPT_PORT: 8200
+      MYGPT_DATA_DIR: /data
+      # 코덱스 로그인 정보는 이 앱 전용 볼륨 안에 둔다(써봄과 따로)
+      MYGPT_CODEX_HOME: /data/codex-home
+    ports:
+      # 이 컴퓨터 안에서만 연다. 바깥 접속은 Cloudflare Tunnel로만.
+      - "127.0.0.1:8200:8200"
+    volumes:
+      - mygpt_data:/data
+    # 가두기: 권한을 더 얻지 못하게 하고, 프로세스 수를 묶는다
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 256
+
+volumes:
+  mygpt_data:

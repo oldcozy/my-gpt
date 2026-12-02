@@ -1,0 +1,12 @@
+# 이미지에 넣지 않는 것. 비밀값과 자료는 절대 넣지 않는다.
+.git
+.env
+.env.*
+data
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+tests
+docs
+tools
