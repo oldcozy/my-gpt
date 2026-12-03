@@ -1,0 +1,119 @@
+# My GPT(my-gpt) CD: CI가 main push에서 통과하면 서버 노트북(WSL 자체 러너)에서 배포한다.
+# 넣을 곳: my-gpt 저장소 .github/workflows/deploy.yml  (틀: oldcozy/infra ci-cd/templates/my-gpt/deploy.yml)
+# 루다·써봄과 같은 공통 스크립트(infra ci-cd/deploy.sh)가 한다: 받기 → 이미지 빌드 → 켜기 → /health 확인.
+#
+# 보안:
+# - 트리거는 workflow_run(CI 끝남)과 workflow_dispatch(수동)뿐. pull_request·pull_request_target은 없다.
+# - workflow_run은 CI가 "이 저장소의 main에 push"로 돌고 "성공"했을 때만 배포한다(아래 if).
+# - workflow_run·workflow_dispatch는 기본 브랜치(main)의 이 파일로만 돈다. PR이 이 파일을 바꿔도 반영되지 않는다.
+# - 비밀값은 INFRA_READ_TOKEN 하나(비공개인 oldcozy/infra를 읽기만 하는 토큰). 로그에 찍지 않는다.
+#   배포 스크립트도 .env 값을 찍지 않는다.
+# - my-gpt도 비공개라 노트북 WSL git은 github.com에서 못 받는다(로그인 없음). 그래서 러너가 자기 저장소를 기본 토큰으로
+#   받아 두고(.src), 운영 폴더는 그 로컬 폴더에서 가져온다(DEPLOY_SRC_DIR). 노트북에 토큰을 따로 두지 않는다.
+# - 바깥 공개(Cloudflare 터널·Access)는 이 배포가 하지 않는다. 127.0.0.1:8200만 본다.
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "새 커밋이 없어도 다시 빌드·켜기"
+        type: boolean
+        default: false
+      dry_run:
+        description: "시험: 실제로 바꾸지 않고 할 일만 찍기"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# 배포는 하나씩. 진행 중인 배포는 끊지 않는다(뒤에 온 것은 기다리고, 기다리던 것은 가장 새 것 하나만 남는다).
+concurrency:
+  group: deploy-mygpt-laptop
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: 서버 노트북 배포
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: [self-hosted, mygpt-laptop]
+    # 다른 앱 배포 대기(최대 120분, deploy.sh 노트북 잠금) + 빌드(최대 20분) + 켜기·확인
+    timeout-minutes: 170
+    steps:
+      - name: 공통 배포 스크립트 받기(oldcozy/infra)
+        uses: actions/checkout@v4
+        with:
+          repository: oldcozy/infra
+          ref: ${{ vars.INFRA_REF || 'main' }}
+          path: .infra
+          sparse-checkout: |
+            ci-cd
+          persist-credentials: false
+          # infra는 비공개라 읽기 전용 토큰(비밀값 INFRA_READ_TOKEN)이 있어야 받는다. 없으면 이 단계가 Repository not found로 실패한다.
+          token: ${{ secrets.INFRA_READ_TOKEN || github.token }}
+
+      # main 끝을 전체 기록으로(받을 커밋이 이 안에 있다). 기본 토큰(이 저장소 읽기)으로 받고 토큰은 남기지 않는다
+      - name: 앱 저장소 받기(러너 폴더)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          path: .src
+          persist-credentials: false
+
+      - name: 배포
+        env:
+          APP_NAME: mygpt
+          APP_DIR: /mnt/d/prod/my-gpt
+          DEPLOY_BRANCH: main
+          # CI가 통과한 바로 그 커밋만 받는다(수동 실행이면 main 끝)
+          DEPLOY_REF: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
+          # github.com이 아니라 위에서 받은 로컬 폴더에서 가져온다(비공개 저장소)
+          DEPLOY_SRC_DIR: ${{ github.workspace }}/.src
+
+          # 진행 중 작업·연결기(Windows 쪽) 개념이 없는 앱: BUSY_*·AGENT_*는 두지 않는다.
+          # 디스크 여유 기준(DISK_MIN_FREE_GB)도 두지 않는다 → deploy.sh 기본값(/ 10GB, Docker 10GB, C 10GB, D 20GB).
+          # 모자라면 아무것도 바꾸지 않고 실패한다(2026-12-02 장애 뒤 규칙). 이미지 약 650MB.
+
+          # 성공 기록(운영 저장소 refs/infra-deploy/last-ok)이 아직 없으면 한 번은 바뀐 파일과 상관없이 빌드·켜기.
+          # 첫 빌드도 이 배포가 한다(노트북에서 손으로 빌드하지 않는다 → 다른 앱 배포와 겹치지 않게 노트북 잠금을 탄다).
+          FIRST_FULL: "1"
+
+          # 이미지에 들어가는 것이 바뀌었을 때만 다시 빌드·켜기(문서·시험·예시 파일만 바뀌면 받기만).
+          # 서버 .env의 COMPOSE_FILE이 compose.server.yml(메모리 한도 512m·로그 크기)을 합친다. 그 줄이 없으면
+          # 한도 없이 뜨므로 빌드 전에 멈춘다(값은 찍지 않는다).
+          # 빌드가 끝난 뒤에만 켠다(--no-build). 빌드가 실패하면 떠 있던 컨테이너는 그대로 두고 실패로 끝난다.
+          # 켜기는 서비스 이름 없이: 지금은 my-gpt 하나만 뜬다(cloudflared는 .env에 COMPOSE_PROFILES=tunnel을 넣어야 뜬다).
+          SETUP_PATHS_REGEX: '^(app/|requirements\.txt$|Dockerfile$|compose[^/]*\.yml$|\.dockerignore$)'
+          SETUP_CMD: >-
+            if ! grep -Eq '^COMPOSE_FILE=.*compose\.server\.yml' .env 2>/dev/null; then
+            echo "운영 폴더 .env에 COMPOSE_FILE=compose.yml:compose.server.yml 줄이 없어요(.env.server.example을 .env로 복사). 빌드하지 않았어요."; exit 1; fi;
+            echo "== 빌드: my-gpt (지금 / 여유 $(df -Pk / | awk 'NR==2 { printf "%.1fGB", $4 / 1048576 }'))";
+            log=$(mktemp); rc=0;
+            timeout 1200 docker compose build my-gpt > "$log" 2>&1 || rc=$?;
+            tail -n 15 "$log"; rm -f "$log";
+            if [ "$rc" -ne 0 ]; then echo "빌드 실패: my-gpt (끝 코드 $rc). 컨테이너는 그대로 두었어요."; exit "$rc"; fi;
+            echo "== 켜기(새 이미지로 바뀐 서비스만 다시 만듦)";
+            timeout 300 docker compose up -d --no-build
+
+          # 응답 확인: 로그인 없이 200 {"ok":true}. 본문에 true가 있어야 OK
+          HEALTH_URLS: http://127.0.0.1:8200/health|true
+          HEALTH_TIMEOUT_SEC: "90"
+          # Windows 쪽에서도 같은 주소. 컨테이너는 정상인데 Windows에서만 안 닿으면 한 번 재시작(virtioproxy 포트 다시 잡기)
+          WIN_HEALTH_URLS: http://127.0.0.1:8200/health
+          WIN_HEALTH_RESTART: my-gpt
+
+          FORCE: ${{ inputs.force && '1' || '0' }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+        run: sh .infra/ci-cd/deploy.sh
