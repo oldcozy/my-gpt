@@ -11,23 +11,32 @@
 | 살아 있는지 | `GET http://127.0.0.1:8200/health` → 200 `{"ok":true}`. 로그인 없이 된다. |
 | compose | `compose.yml` + `compose.server.yml` (`.env`의 `COMPOSE_FILE`로 합친다) |
 | 설정 예시 | `.env.server.example` → 서버에서 `.env`로 복사 |
-| 자료 | 도커 볼륨 `mygpt_data` (`/data`): `mygpt.db`, `codex-home/`, `workdir/` |
+| 자료 | 도커 볼륨 `my-gpt_mygpt_data` (`/data`): `mygpt.db`, `codex-home/`, `workdir/`, `uploads/`(붙인 사진·내 그림). 프로젝트 이름은 `compose.yml`의 `name: my-gpt`로 고정 |
+| DB 구조 바꾸기 | 앱이 켜질 때 `app/db.py`가 스스로 한다(없는 표 만들기·칸 더하기). 구조가 바뀌는 커밋은 `app/db.py`를 고친다 |
+| 배포 | `.github/workflows/ci.yml`(시험) → `deploy.yml`(노트북 러너 `mygpt-laptop`, infra `ci-cd/deploy.sh`). 틀: infra `ci-cd/templates/my-gpt/` |
 | 메모리 | 한도 512MB. 이 PC에서 쉴 때 약 50~65MB였다(대화 중 값은 서버에서 재 본다). |
 | 이미지 | 약 650MB. 빌드는 파이썬 패키지 2개 + 코덱스 실행 파일 받기뿐이다(Node 빌드 없음). |
 
 `/health`는 앱이 켜져 있으면 200이다. 코덱스 로그인이 풀렸거나 한도를 다 쓴 것은 `/health`에 나타나지 않는다
 (그럴 때 컨테이너를 다시 켜도 낫지 않기 때문이다). 그 상태는 화면 위쪽 알림과 `/api/status`(로그인 필요)에서 본다.
 
-백업할 것은 볼륨 `mygpt_data` 하나다. 그 안의 `codex-home`에는 코덱스 로그인 정보가 있으니 비밀값처럼 다룬다.
+백업할 것은 볼륨 `my-gpt_mygpt_data` 하나다(아직 자동 백업은 없다). 그 안의 `codex-home`에는 코덱스 로그인 정보가 있으니 비밀값처럼 다룬다.
 
 ## 처음 한 번 (사람이 할 일)
 
-`$`로 시작하는 줄은 서버 노트북의 WSL 안에서 친다. 운영 폴더는 예시로 `/mnt/d/prod/my-gpt`.
+`$`로 시작하는 줄은 서버 노트북의 WSL 안에서 친다. 운영 폴더는 `/mnt/d/prod/my-gpt`(Windows `D:\prod\my-gpt`).
+러너 등록·저장소 설정은 infra `ci-cd/RUNNER.md` 12번을 따른다.
 
 ```sh
 $ cd /mnt/d/prod/my-gpt
 $ cp .env.server.example .env          # 값 확인. 터널 토큰은 서버 창에서 직접 넣는다
-$ docker compose up -d --build
+```
+
+**이미지 빌드와 켜기는 손으로 하지 않는다.** main에 push해 CI가 통과하면 Deploy 워크플로가 첫 빌드까지 한다
+(`docker compose up -d --build`를 손으로 치면 다른 앱 배포와 겹칠 수 있고 디스크 확인도 건너뛴다).
+Deploy가 초록이 되면 확인:
+
+```sh
 $ curl -s http://127.0.0.1:8200/health   # {"ok":true}
 ```
 

@@ -1,5 +1,7 @@
 # My GPT 컨테이너. 켜기: docker compose up -d --build
 # 서버에서는 compose.server.yml을 합쳐 쓴다(docs/SERVER.md).
+# 프로젝트 이름을 고정한다: 폴더 이름이 바뀌어도 자료 볼륨은 늘 my-gpt_mygpt_data다.
+name: my-gpt
 services:
   my-gpt:
     build: .
