@@ -58,7 +58,6 @@ h1 { font-size: 1.05rem; margin: 0; font-weight: 600; }
 .empty { margin: auto; text-align: center; color: var(--soft); }
 .empty img { opacity: .9; }
 .msg { display: flex; }
-.msg.user { justify-content: flex-end; }
 .bubble { max-width: 100%; overflow-wrap: anywhere; white-space: pre-wrap; }
 .msg.user .bubble { background: var(--mine); padding: 9px 14px; border-radius: 18px 18px 4px 18px; max-width: 85%; }
 .msg.assistant .bubble { padding: 0 2px; }
@@ -96,6 +95,27 @@ h1 { font-size: 1.05rem; margin: 0; font-weight: 600; }
   flex: 1; border: 0; outline: 0; resize: none; background: none;
   padding: 7px 0; max-height: 9.5em; line-height: 1.5;
 }
+.attach {
+  width: 36px; height: 36px; flex: none; border-radius: 50%; cursor: pointer;
+  display: grid; place-items: center; font-size: 1.2rem; color: var(--soft); margin-left: -8px;
+}
+.attach:active { background: var(--line); }
+.attachments {
+  display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 12px 0; padding: 0 4px;
+  max-width: 46rem; width: calc(100% - 24px); align-self: center;
+}
+.thumb { position: relative; width: 64px; height: 64px; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: var(--surface); }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb.busy img { opacity: .4; }
+.thumb button {
+  position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; border-radius: 50%;
+  background: rgb(0 0 0 / .6); color: #fff; font-size: .7rem; line-height: 1;
+}
+.msg.user { flex-direction: column; align-items: flex-end; gap: 6px; }
+.photos { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; max-width: 85%; }
+.photos img { max-width: min(240px, 100%); max-height: 240px; border-radius: 14px; display: block; border: 1px solid var(--line); }
+.bubble a { color: var(--accent); text-underline-offset: 2px; overflow-wrap: anywhere; }
+.searching { color: var(--soft); font-size: .92rem; }
 .send {
   width: 36px; height: 36px; border-radius: 50%; flex: none;
   background: var(--accent); color: var(--accent-ink); font-size: 1.1rem; font-weight: 700;

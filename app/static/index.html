@@ -54,7 +54,9 @@
       </header>
       <div id="notice" class="notice" hidden></div>
       <div id="messages" class="messages" aria-live="polite"></div>
+      <div id="attachments" class="attachments" hidden></div>
       <form id="composer" class="composer">
+        <label class="attach" aria-label="사진 붙이기" title="사진 붙이기">＋<input id="file" type="file" accept="image/*" multiple hidden></label>
         <textarea id="input" rows="1" placeholder="편하게 말해 줘" enterkeyhint="send" maxlength="8000"></textarea>
         <button id="send" class="send" type="submit" aria-label="보내기">↑</button>
       </form>

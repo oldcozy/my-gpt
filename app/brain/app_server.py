@@ -75,7 +75,7 @@ class AppServerBrain:
         exe = shutil.which(self.settings.codex_bin)
         if not exe:
             raise BrainError("코덱스 실행 파일을 찾지 못했어요.")
-        return [exe, "app-server", *safety.config_args(self.settings.codex_extra_config)]
+        return [exe, "app-server", *safety.config_args(self.settings.codex_extra_config, self.settings.web_search)]
 
     def _environment(self) -> dict:
         env = dict(os.environ)
@@ -384,7 +384,9 @@ class AppServerBrain:
             queue: asyncio.Queue = asyncio.Queue()
             self._turns[thread_id] = queue
             registered = True
-            params: dict = {"threadId": thread_id, "input": [{"type": "text", "text": turn.text}]}
+            items: list[dict] = [{"type": "text", "text": turn.text}] if turn.text else []
+            items += [{"type": "localImage", "path": path} for path in turn.images]
+            params: dict = {"threadId": thread_id, "input": items}
             if self.settings.effort:
                 params["effort"] = self.settings.effort
             if turn.output_schema is not None:
@@ -413,6 +415,9 @@ class AppServerBrain:
                     if delta:
                         parts.append(delta)
                         yield {"type": "delta", "text": delta}
+                elif method == "item/started":
+                    if (params.get("item") or {}).get("type") == "webSearch":
+                        yield {"type": "status", "status": "searching"}
                 elif method == "item/completed":
                     item = params.get("item") or {}
                     if item.get("type") == "agentMessage" and item.get("text"):

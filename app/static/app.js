@@ -67,7 +67,8 @@ const escapeHtml = (text) => text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<"
 function inline(text) {
   return escapeHtml(text)
     .replace(/`([^`\n]+)`/g, "<code>$1</code>")
-    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
 }
 
 function renderText(text) {
@@ -222,9 +223,22 @@ function paintMessage(node, message) {
   const bubble = $(".bubble", node);
   if (message.role === "user") {
     bubble.textContent = message.content;
+    bubble.hidden = !message.content;
+    $(".photos", node)?.remove();
+    if (message.images?.length) {
+      const photos = el("div", { className: "photos" });
+      for (const image of message.images) {
+        const src = typeof image === "string" ? `/api/uploads/${image}` : image.url;
+        photos.append(el("img", { src, alt: "보낸 사진", loading: "lazy" }));
+      }
+      node.prepend(photos);
+    }
     return;
   }
   bubble.innerHTML = renderText(message.content || "");
+  if (!message.content && message.status === "streaming" && message.searching) {
+    bubble.append(el("span", { className: "searching", textContent: "웹에서 찾아보는 중" }));
+  }
   bubble.classList.toggle("typing", message.status === "streaming");
   $(".note", node)?.remove();
   if (message.status === "error") {
@@ -286,6 +300,7 @@ function streamPainter(node) {
     handle(event) {
       if (event.type === "snapshot") message.content = event.text;
       else if (event.type === "delta") message.content += event.text;
+      else if (event.type === "status") message.searching = event.status === "searching";
       else if (event.type === "done" || event.type === "error") Object.assign(message, event.message);
       else return;
       if (event.type === "done" || event.type === "error") paint();
@@ -315,11 +330,11 @@ async function followLive(id, node) {
   refreshStatus();
 }
 
-async function sendMessage(text) {
+async function sendMessage(text, images = []) {
   if (state.streaming) return;
   setStreaming(true);
   let id = state.currentId;
-  const userNode = addMessage({ role: "user", content: text });
+  const userNode = addMessage({ role: "user", content: text, images });
   const node = addMessage({ role: "assistant", content: "", status: "streaming" });
   scrollDown(true);
   const painter = streamPainter(node);
@@ -332,7 +347,7 @@ async function sendMessage(text) {
     const response = await fetch(`/api/conversations/${id}/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text, images: images.map((image) => image.id) }),
       credentials: "same-origin",
     });
     if (response.status === 401) {
@@ -685,10 +700,79 @@ input.addEventListener("keydown", (event) => {
 $("#composer").addEventListener("submit", (event) => {
   event.preventDefault();
   const text = input.value.trim();
-  if (!text || state.streaming) return;
+  if (state.streaming || attachments.some((item) => !item.id)) return; // 사진을 올리는 중이면 기다린다
+  if (!text && !attachments.length) return;
+  const images = attachments.splice(0);
+  paintAttachments();
   input.value = "";
   fitInput();
-  sendMessage(text);
+  sendMessage(text, images);
+});
+
+// ---------------------------------------------------------------- 사진 붙이기
+
+const MAX_IMAGES = 4;
+const MAX_SIDE = 1600; // 긴 쪽을 이만큼으로 줄여 올린다(빠르고, 사진에 든 위치 정보도 빠진다)
+const attachments = []; // [{url, id}] id가 없으면 아직 올리는 중
+
+function paintAttachments() {
+  const box = $("#attachments");
+  box.hidden = !attachments.length;
+  box.replaceChildren(
+    ...attachments.map((item) => {
+      const remove = el("button", { type: "button", textContent: "✕", ariaLabel: "사진 빼기" });
+      remove.onclick = () => {
+        attachments.splice(attachments.indexOf(item), 1);
+        paintAttachments();
+      };
+      return el("div", { className: "thumb" + (item.id ? "" : " busy") }, el("img", { src: item.url, alt: "붙인 사진" }), remove);
+    }),
+  );
+}
+
+async function shrink(file) {
+  const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+  const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+  const canvas = el("canvas", { width: Math.round(bitmap.width * scale), height: Math.round(bitmap.height * scale) });
+  canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("변환 실패"))), "image/jpeg", 0.85));
+}
+
+async function addImages(files) {
+  for (const file of files) {
+    if (!file.type.startsWith("image/")) continue;
+    if (attachments.length >= MAX_IMAGES) {
+      alert(`사진은 한 번에 ${MAX_IMAGES}장까지 보낼 수 있어요.`);
+      break;
+    }
+    const item = { url: "", id: null };
+    try {
+      const blob = await shrink(file);
+      item.url = URL.createObjectURL(blob);
+      attachments.push(item);
+      paintAttachments();
+      const response = await fetch("/api/uploads", { method: "POST", headers: { "Content-Type": "image/jpeg" }, body: blob, credentials: "same-origin" });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || "사진을 올리지 못했어요.");
+      item.id = data.id;
+    } catch (error) {
+      const at = attachments.indexOf(item);
+      if (at >= 0) attachments.splice(at, 1);
+      alert(error.message === "변환 실패" || !error.message ? "이 사진은 열 수 없어요." : error.message);
+    }
+    paintAttachments();
+  }
+}
+
+$("#file").addEventListener("change", (event) => {
+  addImages([...event.target.files]);
+  event.target.value = "";
+});
+input.addEventListener("paste", (event) => {
+  const files = [...(event.clipboardData?.files || [])].filter((file) => file.type.startsWith("image/"));
+  if (!files.length) return;
+  event.preventDefault();
+  addImages(files);
 });
 
 $("#send").addEventListener("click", () => {

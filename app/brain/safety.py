@@ -17,7 +17,6 @@ LOCKED_CONFIG: tuple[str, ...] = (
     'sandbox_mode="read-only"',
     'approval_policy="never"',
     "sandbox_workspace_write.network_access=false",
-    'web_search="disabled"',
     "project_doc_max_bytes=0",
     "features.shell_tool=false",
     "features.unified_exec=false",
@@ -39,12 +38,17 @@ LOCKED_CONFIG: tuple[str, ...] = (
 )
 
 
-def config_args(extra: tuple[str, ...] = ()) -> list[str]:
-    """코덱스 실행 인자. 잠근 설정을 맨 뒤에 둬서 extra가 덮어쓰지 못하게 한다."""
-    locked = {item.split("=", 1)[0] for item in LOCKED_CONFIG}
+def config_args(extra: tuple[str, ...] = (), web_search: bool = False) -> list[str]:
+    """코덱스 실행 인자. 잠근 설정을 맨 뒤에 둬서 extra가 덮어쓰지 못하게 한다.
+
+    web_search는 하나뿐인 예외다. 켜면 OpenAI 쪽에서 웹을 찾아보고 결과만 돌려준다.
+    이 컴퓨터의 네트워크·명령·파일은 여전히 막혀 있다(샌드박스 설정은 그대로다).
+    """
+    locked_items = (*LOCKED_CONFIG, 'web_search="live"' if web_search else 'web_search="disabled"')
+    locked = {item.split("=", 1)[0] for item in locked_items}
     extra = tuple(item for item in extra if item.split("=", 1)[0].strip() not in locked)
     args: list[str] = []
-    for item in (*extra, *LOCKED_CONFIG):
+    for item in (*extra, *locked_items):
         args += ["-c", item]
     return args
 

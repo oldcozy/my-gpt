@@ -34,6 +34,7 @@ class Settings:
     model: str | None
     effort: str | None
     cookie_secure: bool
+    web_search: bool
 
     @property
     def db_path(self) -> Path:
@@ -65,4 +66,5 @@ def get_settings() -> Settings:
         model=env("MYGPT_MODEL") or None,
         effort=env("MYGPT_EFFORT") or None,
         cookie_secure=(env("MYGPT_COOKIE_SECURE") or "0") == "1",
+        web_search=(env("MYGPT_WEB_SEARCH") or "1") == "1",
     )

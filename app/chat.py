@@ -10,8 +10,9 @@ import asyncio
 import logging
 from typing import AsyncIterator
 
-from app import db, memory, persona
+from app import db, memory, persona, uploads
 from app.brain.base import Brain, Turn
+from app.config import get_settings
 
 logger = logging.getLogger("mygpt.chat")
 
@@ -67,7 +68,11 @@ def create_conversation(user_id: int) -> int:
 
 
 def messages_of(conversation_id: int) -> list[dict]:
-    return db.rows(f"SELECT {MESSAGE_COLUMNS} FROM messages WHERE conversation_id=? ORDER BY id", (conversation_id,))
+    found = db.rows(f"SELECT {MESSAGE_COLUMNS} FROM messages WHERE conversation_id=? ORDER BY id", (conversation_id,))
+    images = uploads.by_message(conversation_id)
+    for item in found:
+        item["images"] = images.get(item["id"], [])
+    return found
 
 
 def message(message_id: int) -> dict | None:
@@ -80,10 +85,11 @@ class ChatService:
         self.memories = memories
         self.live: dict[int, LiveTurn] = {}
 
-    async def send(self, user: dict, conversation_id: int, text: str) -> LiveTurn:
-        """사용자 말을 저장하고 답하기를 시작한다."""
+    async def send(self, user: dict, conversation_id: int, text: str, image_ids: list[str] | None = None) -> LiveTurn:
+        """사용자 말(과 사진)을 저장하고 답하기를 시작한다."""
         text = (text or "").strip()
-        if not text:
+        images = uploads.claim(user["id"], list(image_ids or []))
+        if not text and not images:
             raise ChatError("보낼 말을 적어 주세요.")
         if len(text) > MAX_MESSAGE_CHARS:
             raise ChatError(f"한 번에 {MAX_MESSAGE_CHARS}자까지 보낼 수 있어요.")
@@ -91,25 +97,28 @@ class ChatService:
         if conversation_id in self.live:
             raise ChatError("아직 답하는 중이에요. 조금만 기다려 주세요.", 409)
 
-        history = [m for m in messages_of(conversation_id) if m["status"] in ("done", "stopped") and m["content"]]
+        history = [m for m in messages_of(conversation_id) if m["status"] in ("done", "stopped") and (m["content"] or m["images"])]
         stamp = db.now()
         user_message_id = db.run(
             "INSERT INTO messages(conversation_id, role, content, created_at) VALUES(?, 'user', ?, ?)", (conversation_id, text, stamp)
         )
+        uploads.attach([image["id"] for image in images], user_message_id)
         assistant_id = db.run(
             "INSERT INTO messages(conversation_id, role, status, created_at) VALUES(?, 'assistant', 'streaming', ?)",
             (conversation_id, stamp),
         )
-        title = conversation["title"] or text.replace("\n", " ")[:TITLE_LENGTH]
+        title = conversation["title"] or text.replace("\n", " ")[:TITLE_LENGTH] or "사진"
         db.run("UPDATE conversations SET title=?, updated_at=? WHERE id=?", (title, stamp, conversation_id))
 
-        user_message = {"id": user_message_id, "role": "user", "content": text, "status": "done", "note": "", "created_at": stamp}
+        user_message = {"id": user_message_id, "role": "user", "content": text, "status": "done", "note": "", "created_at": stamp,
+                        "images": [image["id"] for image in images]}
         live = LiveTurn(conversation_id, assistant_id, user_message, title)
         self.live[conversation_id] = live
-        live.task = asyncio.create_task(self._run(live, user, conversation, text, history))
+        paths = [str(image["path"]) for image in images]
+        live.task = asyncio.create_task(self._run(live, user, conversation, text, history, paths))
         return live
 
-    async def _run(self, live: LiveTurn, user: dict, conversation: dict, text: str, history: list[dict]) -> None:
+    async def _run(self, live: LiveTurn, user: dict, conversation: dict, text: str, history: list[dict], images: list[str]) -> None:
         status, note = "error", "답하지 못했어요. 다시 해 주세요."
         try:
             # 이름·기억은 새 스레드를 만들 때만 쓰인다(첫 메시지이거나, 지난 스레드를 못 살렸을 때)
@@ -120,9 +129,10 @@ class ChatService:
             turn = Turn(
                 text=text,
                 thread_id=conversation["thread_id"],
-                base_instructions=persona.base_instructions(),
+                base_instructions=persona.base_instructions(get_settings().web_search),
                 developer_instructions=persona.developer_instructions(user, memories),
                 history=[{"role": m["role"], "content": m["content"]} for m in history],
+                images=images,
             )
             async for event in self.brain.chat(turn):
                 kind = event["type"]
@@ -133,6 +143,8 @@ class ChatService:
                 elif kind == "delta":
                     live.parts.append(event["text"])
                     live.publish({"type": "delta", "text": event["text"]})
+                elif kind == "status":
+                    live.publish({"type": "status", "status": event["status"]})
                 elif kind == "done":
                     live.parts = [event["text"]]
                     status, note = ("stopped", "") if event.get("interrupted") else ("done", "")
@@ -185,6 +197,7 @@ class ChatService:
         conversation_of(user["id"], conversation_id)
         if conversation_id in self.live:
             raise ChatError("답하는 중인 대화는 지울 수 없어요.", 409)
+        uploads.delete_for_conversation(conversation_id)
         db.run("DELETE FROM conversations WHERE id=?", (conversation_id,))
 
     async def shutdown(self) -> None:

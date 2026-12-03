@@ -10,10 +10,10 @@ from pathlib import Path
 from typing import AsyncIterator
 
 from fastapi import Body, Depends, FastAPI, Request, Response
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import auth, chat, db, memory, persona
+from app import auth, chat, db, memory, persona, uploads
 from app.brain import make_brain
 from app.brain.base import BrainError
 from app.chat import ChatError, ChatService
@@ -58,6 +58,7 @@ app = FastAPI(title="My GPT", lifespan=lifespan, docs_url=None, redoc_url=None, 
 @app.exception_handler(ChatError)
 @app.exception_handler(auth.AuthError)
 @app.exception_handler(memory.MemoryProblem)
+@app.exception_handler(uploads.UploadError)
 async def friendly_error(_: Request, exc: Exception) -> JSONResponse:
     return JSONResponse({"message": str(exc)}, status_code=exc.status)  # type: ignore[attr-defined]
 
@@ -215,10 +216,14 @@ async def delete_conversation(conversation_id: int, request: Request, user: dict
 
 @app.post("/api/conversations/{conversation_id}/messages")
 async def send_message(
-    conversation_id: int, request: Request, text: str = Body(embed=True), user: dict = Depends(auth.current_user)
+    conversation_id: int,
+    request: Request,
+    text: str = Body(""),
+    images: list[str] = Body(default_factory=list),
+    user: dict = Depends(auth.current_user),
 ) -> StreamingResponse:
     chats = service(request)
-    live = await chats.send(user, conversation_id, text)
+    live = await chats.send(user, conversation_id, text, images)
     return sse(chats.watch(live, with_start=True))
 
 
@@ -237,6 +242,25 @@ async def follow(conversation_id: int, request: Request, user: dict = Depends(au
 async def stop(conversation_id: int, request: Request, user: dict = Depends(auth.current_user)) -> dict:
     await service(request).stop(user, conversation_id)
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- 사진
+
+
+@app.post("/api/uploads")
+async def upload_image(request: Request, user: dict = Depends(auth.current_user)) -> dict:
+    """사진 한 장을 올린다. 요청 몸통이 그대로 사진 파일이다."""
+    if int(request.headers.get("content-length") or 0) > uploads.MAX_BYTES:
+        raise uploads.UploadError("사진이 너무 커요. 6MB까지 올릴 수 있어요.", 413)
+    return {"id": uploads.save(user["id"], await request.body())}
+
+
+@app.get("/api/uploads/{upload_id}")
+async def get_image(upload_id: str, user: dict = Depends(auth.current_user)) -> FileResponse:
+    found = uploads.find(user["id"], upload_id)
+    if not found["path"].is_file():
+        raise uploads.UploadError("사진을 찾지 못했어요.", 404)
+    return FileResponse(found["path"], media_type=found["mime"], headers={"Cache-Control": "private, max-age=86400"})
 
 
 # ---------------------------------------------------------------- 기억

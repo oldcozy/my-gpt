@@ -53,6 +53,16 @@ CREATE TABLE IF NOT EXISTS memories (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS memories_user ON memories(user_id, id);
+-- 대화에 붙인 사진. 파일은 data/uploads/<id>.<ext>
+CREATE TABLE IF NOT EXISTS uploads (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    ext TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    message_id INTEGER,                      -- 아직 보내지 않았으면 비어 있다
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS uploads_message ON uploads(message_id);
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL

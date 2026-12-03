@@ -86,7 +86,7 @@ class ExecBrain:
         """작업 폴더가 비었는지, 도구 서버가 붙어 있지 않은지 본다."""
         self._problem = safety.check_workdir(self.settings.workdir)
         self.settings.codex_home.mkdir(parents=True, exist_ok=True)
-        args = ["mcp", "list", "--json", *safety.config_args(self.settings.codex_extra_config)]
+        args = ["mcp", "list", "--json", *safety.config_args(self.settings.codex_extra_config, self.settings.web_search)]
         code, out = await asyncio.to_thread(self._run, args)
         try:
             servers = json.loads(out) if code == 0 else None
@@ -155,13 +155,17 @@ class ExecBrain:
 
     def _args(self, turn: Turn, resume: bool, schema_path: str | None) -> list[str]:
         args = ["exec", "--json", "--skip-git-repo-check", "-C", str(self.settings.workdir)]
-        args += safety.config_args(self.settings.codex_extra_config)
+        args += safety.config_args(self.settings.codex_extra_config, self.settings.web_search)
         if self.settings.model:
             args += ["-m", self.settings.model]
         if self.settings.effort:
             args += ["-c", f'model_reasoning_effort="{self.settings.effort}"']
+        images: list[str] = []
+        for path in turn.images:
+            images += ["-i", path]
         if resume:
-            return [*args, "resume", str(turn.thread_id), "-"]
+            return [*args, "resume", *images, str(turn.thread_id), "-"]
+        args = [args[0], *images, *args[1:]]  # 사진 옵션 뒤에 다른 옵션이 오게 둔다
         if turn.ephemeral:
             args.append("--ephemeral")
         if schema_path:
@@ -177,7 +181,7 @@ class ExecBrain:
             with open(schema_path, "w", encoding="utf-8") as handle:
                 json.dump(turn.output_schema, handle)
         try:
-            prompt = turn.text if resume else self._first_prompt(turn)
+            prompt = (turn.text or "이 사진을 봐 줘.") if resume else self._first_prompt(turn)
             key = turn.thread_id or f"new-{id(turn)}"
             _, out = await asyncio.to_thread(self._run, self._args(turn, resume, schema_path), prompt, key)
         finally:

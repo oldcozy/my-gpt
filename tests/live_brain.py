@@ -20,7 +20,7 @@ async def main(questions: list[str]) -> None:
     status = await brain.status()
     status["account"] = bool(status.get("account"))
     print("상태:", status, file=out)
-    instructions = persona.DEFAULT_PERSONALITY + "\n\n" + persona.FIXED_RULES
+    instructions = persona.DEFAULT_PERSONALITY + "\n\n" + persona.fixed_rules(get_settings().web_search)
     thread_id = None
     for text in questions:
         began = time.time()
