@@ -4,8 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <title>My GPT</title>
-  <meta name="theme-color" content="#faf6ef" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#1d1a17" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" id="theme-color-light" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" id="theme-color-dark" content="#212121" media="(prefers-color-scheme: dark)">
+  <script>
+    // 화면 모양(기본·만화)을 첫 그림이 나오기 전에 맞춘다. 깜빡임을 막으려고 여기에 둔다.
+    (function () {
+      try {
+        if (localStorage.getItem("mygpt-theme") !== "comic") return;
+        document.documentElement.dataset.theme = "comic";
+        document.getElementById("theme-color-light").content = "#f8efd9";
+        document.getElementById("theme-color-dark").content = "#f8efd9";
+      } catch (error) { /* 저장소를 못 쓰면 기본 모양 */ }
+    })();
+  </script>
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="My GPT">
@@ -34,31 +45,52 @@
     <div id="scrim" hidden></div>
     <aside id="drawer" aria-label="대화 목록">
       <div class="drawer-head">
-        <strong>대화</strong>
-        <button class="icon" id="drawer-close" aria-label="닫기">✕</button>
+        <span class="brand"><img src="/icon.svg" alt="" width="28" height="28"><strong>My GPT</strong></span>
+        <button class="icon" id="drawer-close" aria-label="닫기">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
       </div>
-      <button class="primary wide" id="new-chat-2">새 대화</button>
+      <button class="side-btn" id="new-chat-2">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-5"/><path d="M18.4 3.6a1.8 1.8 0 0 1 2.5 2.5L13 14l-3.5 1 1-3.5z"/></svg>
+        새 대화
+      </button>
       <nav id="conversation-list"></nav>
       <div class="drawer-foot">
-        <button class="link" data-view="memory">기억</button>
-        <button class="link" data-view="settings">설정</button>
+        <button class="link" data-view="memory">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"/></svg>
+          기억
+        </button>
+        <button class="link" data-view="settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+          설정
+        </button>
         <span class="who" id="who"></span>
       </div>
     </aside>
 
     <section id="view-chat" class="view">
       <header class="bar">
-        <button class="icon" id="menu" aria-label="대화 목록">☰</button>
+        <button class="icon" id="menu" aria-label="대화 목록">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h10"/></svg>
+        </button>
         <h1 id="chat-title">새 대화</h1>
-        <button class="icon" id="new-chat" aria-label="새 대화">＋</button>
+        <button class="icon" id="new-chat" aria-label="새 대화">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-5"/><path d="M18.4 3.6a1.8 1.8 0 0 1 2.5 2.5L13 14l-3.5 1 1-3.5z"/></svg>
+        </button>
       </header>
       <div id="notice" class="notice" hidden></div>
       <div id="messages" class="messages" aria-live="polite"></div>
       <div id="attachments" class="attachments" hidden></div>
       <form id="composer" class="composer">
-        <label class="attach" aria-label="사진 붙이기" title="사진 붙이기">＋<input id="file" type="file" accept="image/*" multiple hidden></label>
+        <label class="attach" aria-label="사진 붙이기" title="사진 붙이기">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          <input id="file" type="file" accept="image/*" multiple hidden>
+        </label>
         <textarea id="input" rows="1" placeholder="편하게 말해 줘" enterkeyhint="send" maxlength="8000"></textarea>
-        <button id="send" class="send" type="submit" aria-label="보내기">↑</button>
+        <button id="send" class="send" type="submit" aria-label="보내기">
+          <svg class="i-send" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6M6 11l6-6 6 6"/></svg>
+          <svg class="i-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
+        </button>
       </form>
       <div class="limits" id="limits"></div>
     </section>

@@ -12,8 +12,60 @@ const state = {
   conversations: [],
   currentId: null, // 열어 둔 대화. null이면 아직 만들지 않은 새 대화
   streaming: false,
+  personal: { background: null, avatar: null }, // 내 그림이 있으면 주소 뒤에 붙일 값
   status: null,
 };
+
+// ---------------------------------------------------------------- 화면 모양(기본·만화)
+
+// 고른 모양은 이 기기에만 적어 둔다. 첫 그림 전에 맞추는 일은 index.html 머리의 짧은 글이 한다.
+const THEME_KEY = "mygpt-theme";
+const THEMES = {
+  default: { label: "기본", bar: ["#ffffff", "#212121"] }, // 주소창 색: [밝을 때, 어두울 때]
+  comic: { label: "만화", bar: ["#f8efd9", "#f8efd9"] },
+};
+
+function currentTheme() {
+  return document.documentElement.dataset.theme === "comic" ? "comic" : "default";
+}
+
+function applyTheme(name, { save = true } = {}) {
+  const theme = THEMES[name] ? name : "default";
+  if (theme === "default") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = theme;
+  $("#theme-color-light").content = THEMES[theme].bar[0];
+  $("#theme-color-dark").content = THEMES[theme].bar[1];
+  if (!save) return;
+  try {
+    localStorage.setItem(THEME_KEY, theme);
+  } catch {
+    /* 저장소를 못 쓰면 이번에만 바뀐다 */
+  }
+}
+
+// 다른 창에서 모양을 바꾸면 여기도 따라 바꾼다.
+addEventListener("storage", (event) => {
+  if (event.key === THEME_KEY) applyTheme(event.newValue, { save: false });
+});
+
+function themePicker() {
+  const group = el("div", { className: "themes", role: "radiogroup", ariaLabel: "화면 모양" });
+  const mark = () => {
+    for (const choice of group.children) choice.classList.toggle("chosen", $("input", choice).checked);
+  };
+  for (const [name, theme] of Object.entries(THEMES)) {
+    const radio = el("input", { type: "radio", name: "theme", value: name, checked: name === currentTheme() });
+    radio.onchange = () => {
+      applyTheme(name);
+      mark();
+    };
+    const swatch = el("span", { className: `swatch swatch-${name}`, ariaHidden: "true" }, el("i", { className: "sw-me" }), el("i", { className: "sw-you" }));
+    const label = el("span", { className: "theme-name" }, theme.label, el("span", { className: "theme-mark", textContent: "✓ 쓰는 중" }));
+    group.append(el("label", { className: "theme-choice" }, radio, swatch, label));
+  }
+  mark();
+  return group;
+}
 
 // ---------------------------------------------------------------- 서버와 이야기하기
 
@@ -205,7 +257,7 @@ function scrollDown(force = false) {
 function showEmpty() {
   const name = state.user ? state.user.name : "";
   messagesBox.replaceChildren(
-    el("div", { className: "empty" }, el("img", { src: "/icon.svg", width: 64, height: 64, alt: "" }), el("p", { textContent: `${name}, 무슨 얘기 할까?` })),
+    el("div", { className: "empty" }, el("img", { src: avatarUrl() || "/icon.svg", width: 64, height: 64, alt: "" }), el("p", { textContent: `${name}, 무슨 얘기 할까?` })),
   );
 }
 
@@ -213,6 +265,10 @@ function addMessage(message) {
   $(".empty", messagesBox)?.remove();
   const bubble = el("div", { className: "bubble" });
   const node = el("div", { className: `msg ${message.role}` }, bubble);
+  if (message.role === "assistant" && avatarUrl()) {
+    node.classList.add("has-avatar");
+    node.prepend(el("img", { className: "avatar", src: avatarUrl(), alt: "", width: 32, height: 32 }));
+  }
   node.dataset.id = message.id ?? "";
   messagesBox.append(node);
   paintMessage(node, message);
@@ -251,8 +307,7 @@ function paintMessage(node, message) {
 function setStreaming(on) {
   state.streaming = on;
   const send = $("#send");
-  send.textContent = on ? "■" : "↑";
-  send.classList.toggle("stop", on);
+  send.classList.toggle("stop", on); // 화살표·네모 그림은 CSS가 바꿔 보여 준다
   send.ariaLabel = on ? "멈추기" : "보내기";
   send.type = on ? "button" : "submit";
 }
@@ -518,12 +573,97 @@ function stopLoginPolling() {
   loginTimer = null;
 }
 
+// ---------------------------------------------------------------- 내 그림(배경·대화 상대)
+
+const PERSONAL_SIDE = { background: 1600, avatar: 256 }; // 올리기 전에 긴 쪽을 이만큼으로 줄인다
+
+function personalUrl(kind) {
+  const version = state.personal[kind];
+  return version ? `/api/personal/${kind}?v=${version}` : "";
+}
+
+function avatarUrl() {
+  return personalUrl("avatar");
+}
+
+// 내 그림을 화면에 입힌다. 배경은 대화 화면 뒤에, 대화 상대 그림은 답 옆에.
+function applyPersonal() {
+  const chat = $("#view-chat");
+  const background = personalUrl("background");
+  chat.classList.toggle("has-bg", Boolean(background));
+  if (background) chat.style.setProperty("--chat-image", `url("${background}")`);
+  else chat.style.removeProperty("--chat-image");
+  const emptyImage = $(".empty img", messagesBox);
+  if (emptyImage) emptyImage.src = avatarUrl() || "/icon.svg";
+  for (const node of messagesBox.querySelectorAll(".msg.assistant")) {
+    $(".avatar", node)?.remove();
+    node.classList.toggle("has-avatar", Boolean(avatarUrl()));
+    if (avatarUrl()) node.prepend(el("img", { className: "avatar", src: avatarUrl(), alt: "", width: 32, height: 32 }));
+  }
+}
+
+function personalRow(kind, title, help) {
+  const row = el("div", { className: "personal" });
+  const paint = (note = "") => {
+    const url = personalUrl(kind);
+    const preview = url ? el("img", { className: `personal-preview ${kind}`, src: url, alt: `지금 ${title}` }) : el("span", { className: `personal-preview ${kind} none`, textContent: "없음" });
+    const file = el("input", { type: "file", accept: "image/*", hidden: true });
+    const pick = el("label", { className: "plain", textContent: url ? "바꾸기" : "그림 고르기" }, file);
+    const buttons = el("div", { className: "row" }, pick);
+    file.onchange = async () => {
+      const chosen = file.files[0];
+      if (!chosen) return;
+      paint("올리는 중…");
+      try {
+        const blob = await shrink(chosen, PERSONAL_SIDE[kind]);
+        const response = await fetch(`/api/personal/${kind}`, { method: "PUT", headers: { "Content-Type": "image/jpeg" }, body: blob, credentials: "same-origin" });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.message || "그림을 올리지 못했어요.");
+        state.personal = data.personal;
+        applyPersonal();
+        paint();
+      } catch (error) {
+        paint(error.message === "변환 실패" || !error.message ? "이 그림은 열 수 없어요." : error.message);
+      }
+    };
+    if (url) {
+      const remove = el("button", { className: "link danger", textContent: "빼기" });
+      remove.onclick = async () => {
+        try {
+          state.personal = (await api(`/api/personal/${kind}`, { method: "DELETE" })).personal;
+          applyPersonal();
+          paint();
+        } catch (error) {
+          paint(error.message);
+        }
+      };
+      buttons.append(remove);
+    }
+    if (note) buttons.append(el("span", { className: "small", textContent: note }));
+    row.replaceChildren(preview, el("div", { className: "grow" }, el("div", { textContent: title }), el("div", { className: "small", textContent: help }), buttons));
+  };
+  paint();
+  return row;
+}
+
 async function openSettings() {
   stopLoginPolling();
   const view = $("#view-settings");
   const page = el("div", { className: "page" });
   view.replaceChildren(pageHeader("설정"), page);
   const admin = state.user.is_admin;
+
+  // 화면 모양
+  page.append(el("h2", { textContent: "화면 모양" }));
+  page.append(el("p", { className: "help", textContent: "마음에 드는 모양을 골라요. 이 기기에만 적용돼요." }));
+  page.append(themePicker());
+
+  // 내 그림
+  page.append(el("h2", { textContent: "내 그림" }));
+  page.append(el("p", { className: "help", textContent: "가지고 있는 그림으로 화면을 꾸며요. 나에게만 보이고, 내 기기 모두에 적용돼요." }));
+  page.append(
+    el("div", { className: "box" }, personalRow("background", "대화 배경", "대화 화면 뒤에 깔려요."), personalRow("avatar", "대화 상대 그림", "답 옆에 작게 보여요.")),
+  );
 
   // 한도
   page.append(el("h2", { textContent: "사용 한도" }));
@@ -730,9 +870,9 @@ function paintAttachments() {
   );
 }
 
-async function shrink(file) {
+async function shrink(file, side = MAX_SIDE) {
   const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
-  const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+  const scale = Math.min(1, side / Math.max(bitmap.width, bitmap.height));
   const canvas = el("canvas", { width: Math.round(bitmap.width * scale), height: Math.round(bitmap.height * scale) });
   canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("변환 실패"))), "image/jpeg", 0.85));
@@ -808,13 +948,16 @@ document.addEventListener("visibilitychange", () => {
 
 async function start() {
   try {
-    state.user = (await api("/api/me")).user;
+    const me = await api("/api/me");
+    state.user = me.user;
+    state.personal = me.personal || state.personal;
   } catch {
     return; // 로그인 화면이 떠 있다
   }
   $("#view-login").hidden = true;
   $("#app").hidden = false;
   $("#who").textContent = state.user.name;
+  applyPersonal();
   newChat();
   refreshStatus();
 }
