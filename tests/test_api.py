@@ -136,3 +136,52 @@ def test_changed_rules_reach_ongoing_conversations(clients, brain):
 
     client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "한 번 더"})
     assert brain.chats[-1].thread_id == "fake-2"  # 그 뒤로는 새 스레드를 이어 쓴다
+
+
+def test_long_conversation_moves_to_a_lighter_thread(clients, brain):
+    """두뇌가 읽는 양이 한도를 넘으면, 다음 메시지는 최근 대화만 들고 새 스레드로 넘어간다."""
+    from app import chat
+
+    client = clients("me")
+    conversation_id = client.post("/api/conversations").json()["id"]
+    brain.usage = {"inputTokens": 12000}
+    client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "옛날 이야기 " + "가" * 7000})
+    client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "둘째"})
+    assert brain.chats[-1].thread_id == "fake-1"  # 아직 가볍다
+
+    brain.usage = {"inputTokens": chat.MAX_CONTEXT_TOKENS + 1}
+    client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "셋째"})
+    brain.usage = {"inputTokens": 9000}
+    client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "넷째"})
+    turn = brain.chats[-1]
+    assert turn.thread_id is None  # 새 스레드
+    carried = [m["content"] for m in turn.history]
+    assert carried[-2:] == ["셋째", "들었어: 셋째"]  # 최근 것은 들고 가고
+    assert not any(c.startswith("옛날 이야기") for c in carried)  # 아주 긴 옛 이야기는 두고 간다
+    assert brain.forgotten == ["fake-1"]
+
+    client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "다섯째"})
+    assert brain.chats[-1].thread_id == "fake-2"  # 가벼워졌으니 새 스레드를 이어 쓴다
+
+
+def test_web_button_searches_once_in_a_separate_thread(clients, brain):
+    client = clients("me")
+    conversation_id = client.post("/api/conversations").json()["id"]
+    client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "안녕"})
+    assert not any(turn.web for turn in brain.turns)  # 단추를 안 누르면 찾아보지 않는다
+
+    got = events(client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "회사 언제 세워졌어?", "web": True}))
+    # 찾아보는 중이라는 소식(또는 늦게 붙은 화면이면 그 뒤 상태)이 화면에 간다
+    assert any(e.get("status") in ("searching", "thinking") for e in got)
+    search = [turn for turn in brain.turns if turn.web]
+    assert len(search) == 1 and search[0].ephemeral and search[0].thread_id is None
+    assert "회사 언제 세워졌어?" in search[0].text and "안녕" in search[0].text  # 바로 앞 질문만 참고로
+    assert "대화 상대의 이름" not in search[0].text and not search[0].developer_instructions  # 이름·기억은 넘기지 않는다
+    main = brain.chats[-1]
+    assert not main.web and main.thread_id == "fake-1"  # 대화는 원래 스레드에서, 웹 검색 없이
+    assert main.text.startswith("[웹에서 찾은 내용]\n- 1994년에 세워짐") and main.text.endswith("회사 언제 세워졌어?")
+
+    # 저장되는 사용자 말은 원래 말 그대로
+    saved = client.get(f"/api/conversations/{conversation_id}").json()["messages"]
+    assert saved[-2]["content"] == "회사 언제 세워졌어?"
+    assert client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "", "web": True}).status_code == 400

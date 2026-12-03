@@ -337,6 +337,8 @@ class AppServerBrain:
     async def _open_thread(self, turn: Turn) -> str:
         """이어 갈 스레드를 연다. 못 살리면 지난 대화를 넣어 새로 만든다."""
         base = safety.thread_params(self.settings.workdir)
+        # 웹 검색은 스레드마다 정한다. 앱 설정에서 꺼 두었으면 늘 끈다.
+        base["config"] = {"web_search": "live" if turn.web and self.settings.web_search else "disabled"}
         if turn.thread_id:
             if turn.thread_id in self._loaded:
                 return turn.thread_id

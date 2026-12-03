@@ -138,7 +138,7 @@ async def logout(request: Request, response: Response) -> dict:
 
 @app.get("/api/me")
 async def me(user: dict = Depends(auth.current_user)) -> dict:
-    return {"user": auth.public(user), "personal": uploads.personal_versions(user["id"])}
+    return {"user": auth.public(user), "personal": uploads.personal_versions(user["id"]), "web_search": get_settings().web_search}
 
 
 @app.post("/api/password")
@@ -220,10 +220,11 @@ async def send_message(
     request: Request,
     text: str = Body(""),
     images: list[str] = Body(default_factory=list),
+    web: bool = Body(False),
     user: dict = Depends(auth.current_user),
 ) -> StreamingResponse:
     chats = service(request)
-    live = await chats.send(user, conversation_id, text, images)
+    live = await chats.send(user, conversation_id, text, images, web)
     return sse(chats.watch(live, with_start=True))
 
 

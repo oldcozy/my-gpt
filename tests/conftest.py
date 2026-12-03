@@ -20,12 +20,14 @@ class FakeBrain:
         self.reply = None  # 정해 두면 이 글로 답한다
         self.fail = False
         self.forgotten = []  # 지워 달라고 한 스레드
+        self.search_reply = "- 1994년에 세워짐 (https://example.com)"  # 찾아보기 물음에 주는 답
+        self.usage = {}  # 답할 때 함께 돌려줄 사용량
         self.memory_reply = '{"add": [], "update": [], "remove": []}'  # 기억 정리 물음에 주는 답
 
     @property
     def chats(self):
-        """기억 정리 물음을 뺀, 진짜 대화 차례들."""
-        return [turn for turn in self.turns if turn.output_schema is None]
+        """기억 정리·찾아보기 물음을 뺀, 진짜 대화 차례들."""
+        return [turn for turn in self.turns if turn.output_schema is None and not turn.web]
 
     async def start(self): ...
     async def stop(self): ...
@@ -52,12 +54,14 @@ class FakeBrain:
             return
         if turn.output_schema is not None:  # 기억 정리 물음
             reply = self.memory_reply
+        elif turn.web:  # 찾아보기 전용 한 번짜리
+            reply = self.search_reply
         else:
             reply = self.reply if self.reply is not None else f"들었어: {turn.text}"
         for piece in (reply[:3], reply[3:]):
             await asyncio.sleep(0)
             yield {"type": "delta", "text": piece}
-        yield {"type": "done", "text": reply, "usage": {}}
+        yield {"type": "done", "text": reply, "usage": self.usage}
 
     async def interrupt(self, thread_id): ...
 

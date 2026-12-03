@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS conversations (
     thread_id TEXT,                          -- 코덱스 스레드 id(빠른 이어 가기용)
     memory_upto INTEGER NOT NULL DEFAULT 0,  -- 여기까지의 메시지는 기억 정리를 마쳤다
     rules_hash TEXT,                         -- 스레드를 만들 때 쓴 성격 글·안내문의 지문
+    context_tokens INTEGER NOT NULL DEFAULT 0, -- 지난번에 두뇌가 이 대화에서 읽은 양(입력 토큰)
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -97,6 +98,8 @@ def init(path: Path) -> None:
         columns = {row["name"] for row in con.execute("PRAGMA table_info(conversations)")}
         if "rules_hash" not in columns:
             con.execute("ALTER TABLE conversations ADD COLUMN rules_hash TEXT")
+        if "context_tokens" not in columns:
+            con.execute("ALTER TABLE conversations ADD COLUMN context_tokens INTEGER NOT NULL DEFAULT 0")
         # 켜질 때 '답하는 중'으로 남은 것은 앱이 꺼지면서 끊긴 것이다
         con.execute("UPDATE messages SET status='error', note='답하는 중에 앱이 다시 켜졌어요.' WHERE status='streaming'")
 

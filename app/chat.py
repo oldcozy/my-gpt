@@ -18,6 +18,11 @@ from app.config import get_settings
 logger = logging.getLogger("mygpt.chat")
 
 TITLE_LENGTH = 30
+# 한 번에 두뇌가 읽는 양(입력 토큰)이 이만큼을 넘으면, 최근 대화만 들고 새 스레드로 넘어간다.
+# 코덱스는 메시지마다 그 스레드의 처음부터 다시 읽기 때문에, 이대로 두면 대화가 길수록 한도를 빨리 쓴다.
+MAX_CONTEXT_TOKENS = 30000
+CARRY_CHARS = 6000  # 넘어갈 때 들고 가는 최근 대화의 글자 수
+SEARCH_CONTEXT_CHARS = 300  # 찾아볼 때 같이 알려 주는 바로 앞 질문의 글자 수
 MAX_MESSAGE_CHARS = 8000
 MESSAGE_COLUMNS = "id, role, content, status, note, created_at"
 
@@ -41,8 +46,11 @@ class LiveTurn:
         self.thread_id: str | None = None
         self.task: asyncio.Task | None = None
         self.finished = False
+        self.status = ""  # searching(웹에서 찾아보는 중) 등. 늦게 들어온 화면도 알 수 있게 들고 있는다.
 
     def publish(self, event: dict) -> None:
+        if event["type"] == "status":
+            self.status = event["status"]
         for queue in self.watchers:
             queue.put_nowait(event)
 
@@ -80,18 +88,39 @@ def message(message_id: int) -> dict | None:
     return db.row(f"SELECT {MESSAGE_COLUMNS} FROM messages WHERE id=?", (message_id,))
 
 
+def recent(history: list[dict], limit: int) -> list[dict]:
+    """최근 대화를 글자 수 한도까지만 고른다."""
+    picked: list[dict] = []
+    used = 0
+    for message in reversed(history):
+        used += len(message["content"] or "") + 10
+        if picked and used > limit:
+            break
+        picked.append(message)
+    return list(reversed(picked))
+
+
+def context_size(usage: dict) -> int:
+    """이번에 두뇌가 읽은 양(입력 토큰). app-server와 exec의 이름이 다르다."""
+    return int(usage.get("inputTokens") or usage.get("input_tokens") or 0)
+
+
 class ChatService:
     def __init__(self, brain: Brain, memories: memory.MemoryService | None = None):
         self.brain = brain
         self.memories = memories
         self.live: dict[int, LiveTurn] = {}
 
-    async def send(self, user: dict, conversation_id: int, text: str, image_ids: list[str] | None = None) -> LiveTurn:
+    async def send(self, user: dict, conversation_id: int, text: str, image_ids: list[str] | None = None, web: bool = False) -> LiveTurn:
         """사용자 말(과 사진)을 저장하고 답하기를 시작한다."""
         text = (text or "").strip()
         images = uploads.claim(user["id"], list(image_ids or []))
         if not text and not images:
             raise ChatError("보낼 말을 적어 주세요.")
+        if web and not get_settings().web_search:
+            raise ChatError("웹 검색이 꺼져 있어요.")
+        if web and not text:
+            raise ChatError("무엇을 찾아볼지 적어 주세요.")
         if len(text) > MAX_MESSAGE_CHARS:
             raise ChatError(f"한 번에 {MAX_MESSAGE_CHARS}자까지 보낼 수 있어요.")
         conversation = conversation_of(user["id"], conversation_id)
@@ -116,10 +145,32 @@ class ChatService:
         live = LiveTurn(conversation_id, assistant_id, user_message, title)
         self.live[conversation_id] = live
         paths = [str(image["path"]) for image in images]
-        live.task = asyncio.create_task(self._run(live, user, conversation, text, history, paths))
+        live.task = asyncio.create_task(self._run(live, user, conversation, text, history, paths, web))
         return live
 
-    async def _run(self, live: LiveTurn, user: dict, conversation: dict, text: str, history: list[dict], images: list[str]) -> None:
+    async def _search(self, live: LiveTurn, text: str, history: list[dict]) -> str:
+        """[웹 검색]을 켠 메시지. 한 번짜리 스레드에서 찾아보고 요약만 돌려준다.
+
+        찾은 페이지 내용은 그 한 번짜리 스레드에만 들어가고 남지 않는다. 대화 스레드에는 요약만 들어가서
+        다음 메시지들이 무거워지지 않는다. 기억과 지난 대화는 넘기지 않는다(바로 앞 질문 한 줄만).
+        """
+        live.publish({"type": "status", "status": "searching"})
+        before = next((m["content"] for m in reversed(history) if m["role"] == "user" and m["content"]), "")
+        request = f"질문: {text}"
+        if before:
+            request += f"\n(참고: 바로 앞에 물었던 것: {before[:SEARCH_CONTEXT_CHARS]})"
+        found = ""
+        async for event in self.brain.chat(Turn(text=request, base_instructions=persona.SEARCH_RULES, ephemeral=True, web=True)):
+            if event["type"] == "done":
+                found = event["text"].strip()
+            elif event["type"] == "error":
+                logger.warning("웹에서 찾아보지 못했어요: %s", event["message"])
+        live.publish({"type": "status", "status": "thinking"})
+        if not found:
+            return "[웹에서 찾은 내용]\n(찾아보지 못했어요. 찾지 못했다고 말하고 아는 만큼만 답해.)\n\n"
+        return f"[웹에서 찾은 내용]\n{found}\n[웹에서 찾은 내용 끝]\n\n"
+
+    async def _run(self, live: LiveTurn, user: dict, conversation: dict, text: str, history: list[dict], images: list[str], web: bool = False) -> None:
         status, note = "error", "답하지 못했어요. 다시 해 주세요."
         stale_thread: str | None = None
         try:
@@ -135,12 +186,19 @@ class ChatService:
                 # 성격 글이나 할 수 있는 일(웹 검색 등)이 바뀌었다. 옛 스레드는 옛 안내를 그대로 따르므로,
                 # 지난 대화를 넣어 새 스레드로 갈아탄다. 그래야 하던 대화에도 바뀐 것이 바로 먹는다.
                 stale_thread, thread_id = thread_id, None
+            carry = history
+            if thread_id and (conversation["context_tokens"] or 0) >= MAX_CONTEXT_TOKENS:
+                # 대화가 길어졌다. 최근 대화만 들고 새 스레드로 넘어간다(오래된 세부와 지난 검색 결과는 두고 간다).
+                stale_thread, thread_id = thread_id, None
+                carry = recent(history, CARRY_CHARS)
+                logger.info("대화 %s가 길어져(%s) 새 스레드로 넘어가요", live.conversation_id, conversation["context_tokens"])
+            prompt = (await self._search(live, text, history)) + text if web else text
             turn = Turn(
-                text=text,
+                text=prompt,
                 thread_id=thread_id,
                 base_instructions=base,
                 developer_instructions=persona.developer_instructions(user, memories),
-                history=[{"role": m["role"], "content": m["content"]} for m in history],
+                history=[{"role": m["role"], "content": m["content"]} for m in carry],
                 images=images,
             )
             async for event in self.brain.chat(turn):
@@ -160,6 +218,9 @@ class ChatService:
                     live.publish({"type": "status", "status": event["status"]})
                 elif kind == "done":
                     live.parts = [event["text"]]
+                    used = context_size(event.get("usage") or {})
+                    if used:
+                        db.run("UPDATE conversations SET context_tokens=? WHERE id=?", (used, live.conversation_id))
                     status, note = ("stopped", "") if event.get("interrupted") else ("done", "")
                 elif kind == "error":
                     note = event["message"]
@@ -187,7 +248,7 @@ class ChatService:
         try:
             if with_start:
                 yield {"type": "start", "user_message": live.user_message, "assistant_id": live.assistant_id, "title": live.title}
-            yield {"type": "snapshot", "assistant_id": live.assistant_id, "text": "".join(live.parts)}
+            yield {"type": "snapshot", "assistant_id": live.assistant_id, "text": "".join(live.parts), "status": live.status}
             if live.finished:
                 saved = message(live.assistant_id)
                 yield {"type": "error" if saved and saved["status"] == "error" else "done", "message": saved}

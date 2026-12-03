@@ -563,3 +563,16 @@ input:focus, .field:focus { outline: 2px solid var(--focus); outline-offset: -1p
 [data-theme="comic"] .d-box { border: 2px solid var(--c-ink); background: var(--c-sky); }
 [data-theme="comic"] .d-item { border: 2px solid var(--c-ink); }
 [data-theme="comic"] .d-mark { color: var(--c-red); }
+
+/* ---------------------------------------------------------------- 웹 검색 단추 */
+.web {
+  flex: none; display: inline-flex; align-items: center; gap: 5px; height: 34px; margin: 4px 0;
+  padding: 0 11px 0 9px; border-radius: 17px; border: 1px solid var(--line-strong);
+  color: var(--soft); font-size: .86rem; white-space: nowrap;
+}
+.web svg { width: 17px; height: 17px; stroke-width: 1.8; }
+.web[aria-pressed="true"] { color: var(--link); border-color: currentColor; background: color-mix(in srgb, var(--link) 10%, transparent); }
+.web:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 420px) { .web span { display: none; } .web { padding: 0 8px; } }
+[data-theme="comic"] .web { border: 2px solid var(--c-ink); color: var(--c-ink); }
+[data-theme="comic"] .web[aria-pressed="true"] { background: var(--c-sky); color: var(--c-ink); }

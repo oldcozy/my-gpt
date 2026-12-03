@@ -24,6 +24,7 @@ class Turn:
     output_schema: dict | None = None  # 답을 정해진 JSON 모양으로 받을 때
     ephemeral: bool = False  # 남기지 않는 한 번짜리(기억 정리 등)
     images: list[str] = field(default_factory=list)  # 같이 보내는 사진 파일 경로(우리가 저장한 것만)
+    web: bool = False  # 이 스레드에서 웹 검색을 쓸지. 대화 스레드는 늘 꺼 두고, 찾아보기 전용 한 번짜리 스레드만 켠다.
 
 
 # chat()이 내보내는 사건:

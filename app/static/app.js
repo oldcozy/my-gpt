@@ -367,9 +367,10 @@ function streamPainter(node) {
   };
   return {
     handle(event) {
-      if (event.type === "snapshot") message.content = event.text;
+      if (event.type === "snapshot") Object.assign(message, { content: event.text, searching: event.status === "searching" });
       else if (event.type === "delta") message.content += event.text;
       else if (event.type === "status") message.searching = event.status === "searching";
+
       else if (event.type === "done" || event.type === "error") Object.assign(message, event.message);
       else return;
       if (event.type === "done" || event.type === "error") paint();
@@ -399,7 +400,7 @@ async function followLive(id, node) {
   refreshStatus();
 }
 
-async function sendMessage(text, images = []) {
+async function sendMessage(text, images = [], web = false) {
   if (state.streaming) return;
   setStreaming(true);
   let id = state.currentId;
@@ -416,7 +417,7 @@ async function sendMessage(text, images = []) {
     const response = await fetch(`/api/conversations/${id}/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, images: images.map((image) => image.id) }),
+      body: JSON.stringify({ text, images: images.map((image) => image.id), web }),
       credentials: "same-origin",
     });
     if (response.status === 401) {
@@ -857,10 +858,26 @@ $("#composer").addEventListener("submit", (event) => {
   if (state.streaming || attachments.some((item) => !item.id)) return; // 사진을 올리는 중이면 기다린다
   if (!text && !attachments.length) return;
   const images = attachments.splice(0);
+  const web = webOn();
+  setWeb(false); // 웹 검색은 그 메시지 한 번만
   paintAttachments();
   input.value = "";
   fitInput();
-  sendMessage(text, images);
+  sendMessage(text, images, web);
+});
+
+// ---------------------------------------------------------------- 웹 검색 단추
+// 누른 메시지 한 번만 웹을 찾아본다. 찾아보면 한도를 더 쓰고 10~20초 걸린다.
+
+const webButton = $("#web");
+const webOn = () => webButton.getAttribute("aria-pressed") === "true";
+function setWeb(on) {
+  webButton.setAttribute("aria-pressed", String(on));
+  input.placeholder = on ? "무엇을 찾아볼까?" : "편하게 말해 줘";
+}
+webButton.addEventListener("click", () => {
+  setWeb(!webOn());
+  input.focus();
 });
 
 // ---------------------------------------------------------------- 사진 붙이기
@@ -965,6 +982,7 @@ async function start() {
     const me = await api("/api/me");
     state.user = me.user;
     state.personal = me.personal || state.personal;
+    $("#web").hidden = !me.web_search;
   } catch {
     return; // 로그인 화면이 떠 있다
   }
