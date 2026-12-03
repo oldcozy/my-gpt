@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator
 
-from fastapi import Body, Depends, FastAPI, Request, Response
+from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -25,6 +25,13 @@ logger = logging.getLogger("mygpt")
 
 STATIC = Path(__file__).parent / "static"
 PING_SECONDS = 15.0  # 답을 기다리는 동안 연결이 끊기지 않게 보내는 빈 신호 간격
+# 비밀번호 확인(scrypt)은 무겁다. 서버가 멈추지 않게 다른 스레드에서, 한 번에 두 개까지만 한다.
+PASSWORD_WORK = asyncio.Semaphore(2)
+
+
+async def password_work(function, *args, **kwargs):
+    async with PASSWORD_WORK:
+        return await asyncio.to_thread(function, *args, **kwargs)
 
 
 @asynccontextmanager
@@ -54,6 +61,71 @@ async def _warm(brain) -> None:
 
 
 app = FastAPI(title="My GPT", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+class BodyLimit:
+    """요청 몸통 크기를 읽으면서 센다. 넘으면 다 읽기 전에 413으로 끊는다(메모리를 지키려고).
+    사진을 올리는 주소만 사진 한도까지, 나머지는 글(JSON) 한도까지 받는다."""
+
+    TEXT_BYTES = 256 * 1024
+    IMAGE_BYTES = uploads.MAX_BYTES + 64 * 1024
+
+    class TooBig(HTTPException):
+        # FastAPI가 몸통을 읽다 난 다른 오류는 400으로 바꿔 버리므로, HTTPException으로 올려 413을 지킨다
+        def __init__(self):
+            super().__init__(413, "너무 커요. 사진은 6MB까지 올릴 수 있어요.")
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    def limit(self, path: str) -> int:
+        return self.IMAGE_BYTES if path == "/api/uploads" or path.startswith("/api/personal/") else self.TEXT_BYTES
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] in ("GET", "HEAD", "OPTIONS"):
+            return await self.inner(scope, receive, send)
+        limit = self.limit(scope["path"])
+        length = dict(scope["headers"]).get(b"content-length")
+        if length is not None and (not length.isdigit() or int(length) > limit):
+            return await self.refuse(send, 413 if length.isdigit() else 400)
+        seen = 0
+        started = False
+
+        async def counted_receive():
+            nonlocal seen
+            message = await receive()
+            if message["type"] == "http.request":
+                seen += len(message.get("body", b""))
+                if seen > limit:
+                    raise self.TooBig
+            return message
+
+        async def watched_send(message):
+            nonlocal started
+            started = started or message["type"] == "http.response.start"
+            await send(message)
+
+        try:
+            await self.inner(scope, counted_receive, watched_send)
+        except self.TooBig:
+            if not started:
+                await self.refuse(send, 413)
+
+    @staticmethod
+    async def refuse(send, status: int) -> None:
+        text = "너무 커요. 사진은 6MB까지 올릴 수 있어요." if status == 413 else "요청이 이상해요."
+        body = json.dumps({"message": text}, ensure_ascii=False).encode()
+        headers = [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]
+        await send({"type": "http.response.start", "status": status, "headers": headers})
+        await send({"type": "http.response.body", "body": body})
+
+
+app.add_middleware(BodyLimit)
+
+
+@app.exception_handler(BodyLimit.TooBig)
+async def too_big(_: Request, exc: HTTPException) -> JSONResponse:
+    return JSONResponse({"message": exc.detail}, status_code=413)
 
 
 @app.exception_handler(ChatError)
@@ -126,7 +198,9 @@ async def health() -> dict:
 
 @app.post("/api/login")
 async def login(request: Request, response: Response, username: str = Body(), password: str = Body()) -> dict:
-    user, token = auth.login(username, password, device=request.headers.get("user-agent", ""))
+    user, token = await password_work(
+        auth.login, username, password, device=request.headers.get("user-agent", ""), place=auth.client_place(request)
+    )
     auth.set_cookie(response, token)
     return {"user": auth.public(user)}
 
@@ -147,9 +221,9 @@ async def change_password(
     request: Request, current: str = Body(), new: str = Body(), user: dict = Depends(auth.current_user)
 ) -> dict:
     stored = db.row("SELECT password_hash FROM users WHERE id=?", (user["id"],))
-    if not stored or not auth.verify_password(current, stored["password_hash"]):
+    if not stored or not await password_work(auth.verify_password, current, stored["password_hash"]):
         raise auth.AuthError("지금 비밀번호가 맞지 않아요.", 400)
-    auth.set_password(user["id"], new, keep_token_hash=auth.current_token_hash(request))
+    await password_work(auth.set_password, user["id"], new, keep_token_hash=auth.current_token_hash(request))
     return {"ok": True}
 
 
@@ -267,9 +341,7 @@ async def stop(conversation_id: int, request: Request, user: dict = Depends(auth
 @app.post("/api/uploads")
 async def upload_image(request: Request, user: dict = Depends(auth.current_user)) -> dict:
     """사진 한 장을 올린다. 요청 몸통이 그대로 사진 파일이다."""
-    if int(request.headers.get("content-length") or 0) > uploads.MAX_BYTES:
-        raise uploads.UploadError("사진이 너무 커요. 6MB까지 올릴 수 있어요.", 413)
-    return {"id": uploads.save(user["id"], await request.body())}
+    return {"id": uploads.save(user["id"], await request.body())}  # 크기는 BodyLimit이 읽으면서 막는다
 
 
 @app.get("/api/uploads/{upload_id}")
@@ -292,9 +364,7 @@ async def get_personal(kind: str, user: dict = Depends(auth.current_user)) -> Fi
 @app.put("/api/personal/{kind}")
 async def put_personal(kind: str, request: Request, user: dict = Depends(auth.current_user)) -> dict:
     """내 그림을 올린다. 요청 몸통이 그대로 그림 파일이다."""
-    if int(request.headers.get("content-length") or 0) > uploads.MAX_BYTES:
-        raise uploads.UploadError("그림이 너무 커요. 6MB까지 올릴 수 있어요.", 413)
-    uploads.personal_save(user["id"], kind, await request.body())
+    uploads.personal_save(user["id"], kind, await request.body())  # 크기는 BodyLimit이 읽으면서 막는다
     return {"personal": uploads.personal_versions(user["id"])}
 
 

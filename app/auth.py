@@ -23,8 +23,13 @@ COOKIE = "mygpt_session"
 SESSION_DAYS = 180  # 이만큼 안 쓰면 그 기기는 로그아웃된다
 MIN_PASSWORD = 1  # 빈 비밀번호만 막는다(사용자가 길이 제한을 없애 달라고 함)
 SCRYPT_N, SCRYPT_R, SCRYPT_P = 2**14, 8, 1
-MAX_FAILS = 5  # 이만큼 틀리면
-LOCK_SECONDS = 600  # 이 시간 동안 잠근다
+LOCK_SECONDS = 600  # 이 시간 안에
+# 이만큼 틀리면 잠근다. 같은 곳(IP)에서 같은 아이디로 틀린 것을 기본으로 세서, 남이 내 아이디를 잠가 버릴 수 없게 한다.
+# 한 곳에서 여러 아이디를 찔러 보거나, 여러 곳에서 한 아이디를 찔러 보는 것은 넉넉한 한도로 막는다.
+MAX_FAILS = 5  # 같은 곳 + 같은 아이디
+MAX_FAILS_PLACE = 20  # 같은 곳(아이디 상관없이)
+MAX_FAILS_NAME = 50  # 같은 아이디(곳 상관없이)
+MAX_FAIL_KEYS = 2000  # 틀린 기록을 이만큼만 들고 있는다(메모리)
 
 _fails: dict[str, list[float]] = {}
 
@@ -100,23 +105,49 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def _locked(key: str) -> bool:
-    recent = [stamp for stamp in _fails.get(key, []) if time.monotonic() - stamp < LOCK_SECONDS]
-    _fails[key] = recent
-    return len(recent) >= MAX_FAILS
+def _recent(key: str) -> int:
+    now = time.monotonic()
+    recent = [stamp for stamp in _fails.get(key, []) if now - stamp < LOCK_SECONDS]
+    if recent:
+        _fails[key] = recent
+    else:
+        _fails.pop(key, None)
+    return len(recent)
 
 
-def login(username: str, password: str, device: str = "") -> tuple[dict, str]:
-    """맞으면 (사용자, 새 세션 토큰)을 돌려준다."""
+def _fail_limits(name: str, place: str) -> dict[str, int]:
+    return {f"both:{place}|{name}": MAX_FAILS, f"place:{place}": MAX_FAILS_PLACE, f"name:{name}": MAX_FAILS_NAME}
+
+
+def _note_fail(keys: list[str]) -> None:
+    if len(_fails) >= MAX_FAIL_KEYS:  # 지난 것부터 치우고, 그래도 많으면 오래된 것부터 버린다
+        for key in list(_fails):
+            _recent(key)
+        while len(_fails) >= MAX_FAIL_KEYS:
+            _fails.pop(next(iter(_fails)))
+    now = time.monotonic()
+    for key in keys:
+        _fails.setdefault(key, []).append(now)
+
+
+def client_place(request: Request) -> str:
+    """요청을 보낸 곳. Cloudflare 터널 뒤에서는 모든 요청이 cloudflared에서 오므로 Cloudflare가 붙인 진짜 주소를 쓴다.
+    앱 포트는 이 컴퓨터(127.0.0.1)와 터널에만 열려 있어서 바깥에서 이 헤더를 꾸며 넣을 수 없다."""
+    return (request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "") or "?")[:64]
+
+
+def login(username: str, password: str, device: str = "", place: str = "?") -> tuple[dict, str]:
+    """맞으면 (사용자, 새 세션 토큰)을 돌려준다. 비밀번호 계산이 무거우니 다른 스레드에서 부른다."""
     key = username.strip().lower()[:64]
-    if _locked(key):
+    limits = _fail_limits(key, place)
+    if any(_recent(name) >= limit for name, limit in limits.items()):
         raise AuthError("여러 번 틀려서 잠시 잠겼어요. 10분 뒤에 다시 해 주세요.", 429)
     user = db.row("SELECT * FROM users WHERE username=?", (key,))
     ok = verify_password(password, user["password_hash"] if user else _DUMMY_HASH)
     if not user or not ok:
-        _fails.setdefault(key, []).append(time.monotonic())
+        _note_fail(list(limits))
         raise AuthError("아이디나 비밀번호가 맞지 않아요.")
-    _fails.pop(key, None)
+    _fails.pop(f"both:{place}|{key}", None)
     token = secrets.token_urlsafe(32)
     stamp = db.now()
     db.run(

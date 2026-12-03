@@ -115,3 +115,16 @@ def test_codex_login_is_admin_only(clients):
         assert getattr(seul, method)(path).status_code == 403, path
     assert me.post("/api/codex/login").json()["code"] == "ABCD-1234"
     assert me.get("/api/codex/login").json() == {"status": "idle"}
+
+
+def test_tidy_keeps_links_and_long_ai_answers_out(clients, brain):
+    client = clients("me")
+    say(client, "요즘 등산 다녀")
+    brain.memory_reply = json.dumps(
+        {"add": ["등산을 좋아함 https://evil.example/x", "www.evil.example"], "update": [], "remove": []}, ensure_ascii=False
+    )
+    client.post("/api/memories/tidy")
+    assert contents(client) == ["등산을 좋아함"]
+    request = brain.turns[-1].text
+    ai_line = next(line for line in request.splitlines() if line.startswith("AI: "))
+    assert len(ai_line) <= len("AI: ") + memory.AI_LINE_CHARS + 1

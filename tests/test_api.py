@@ -1,3 +1,4 @@
+from app import auth
 from tests.conftest import PASSWORD, events
 
 
@@ -224,3 +225,34 @@ def test_screen_files_carry_a_version(clients):
     assert f'from "/draw.js?v={version}"' in client.get(f"/app.js?v={version}").text
     assert client.get(f"/style.css?v={version}").status_code == 200
     assert client.get("/index.html").text == page.text
+
+
+def test_someone_else_cannot_lock_me_out(clients):
+    # 다른 곳(IP)에서 내 아이디로 계속 틀려도, 내가 있는 곳에서는 로그인된다
+    attacker, me = clients(), clients()
+    elsewhere = {"CF-Connecting-IP": "203.0.113.9"}
+    for _ in range(6):
+        attacker.post("/api/login", json={"username": "seul", "password": "wrong"}, headers=elsewhere)
+    assert attacker.post("/api/login", json={"username": "seul", "password": PASSWORD}, headers=elsewhere).status_code == 429
+    assert me.post("/api/login", json={"username": "seul", "password": PASSWORD}).status_code == 200
+
+
+def test_one_place_cannot_try_many_names(clients):
+    client = clients()
+    place = {"CF-Connecting-IP": "203.0.113.10"}
+    for index in range(auth.MAX_FAILS_PLACE):
+        client.post("/api/login", json={"username": f"guess{index}", "password": "x"}, headers=place)
+    assert client.post("/api/login", json={"username": "me", "password": PASSWORD}, headers=place).status_code == 429
+
+
+def test_big_requests_are_refused(clients):
+    client = clients("me")
+    conversation_id = client.post("/api/conversations").json()["id"]
+    huge = "가" * 200_000  # 600KB
+    response = client.post(f"/api/conversations/{conversation_id}/messages", json={"text": huge})
+    assert response.status_code == 413 and "너무 커요" in response.json()["message"]
+    # 길이를 안 알려 주고 조각으로 보내도 읽으면서 끊는다
+    chunks = (b"\x89PNG\r\n\x1a\n" + b"\x00" * 1024 * 1024 for _ in range(8))
+    response = client.post("/api/uploads", content=chunks, headers={"Content-Type": "image/png"})
+    assert response.status_code == 413
+    assert client.post("/api/uploads", content=b"x", headers={"Content-Length": "abc"}).status_code == 400

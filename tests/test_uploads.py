@@ -108,3 +108,10 @@ def test_personal_images_per_person(clients):
     assert me.get("/api/personal/background").status_code == 404
     assert me.get("/api/personal/avatar").status_code == 200
     assert clients().get("/api/personal/avatar").status_code == 401
+
+
+def test_too_many_unsent_photos_are_refused(clients):
+    client = clients("me")
+    for _ in range(20):
+        assert upload(client).status_code == 200
+    assert upload(client).status_code == 429

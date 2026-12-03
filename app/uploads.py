@@ -15,6 +15,7 @@ from app import db
 from app.config import get_settings
 
 MAX_BYTES = 6 * 1024 * 1024
+MAX_WAITING = 20  # 한 사람이 올려만 두고 아직 보내지 않은 사진(24시간 뒤 지워진다)
 MAX_PER_MESSAGE = 4
 ORPHAN_HOURS = 24  # 올리고 보내지 않은 사진은 이만큼 지나면 지운다
 
@@ -50,6 +51,9 @@ def save(user_id: int, data: bytes) -> str:
     if kind is None:
         raise UploadError("사진(JPEG·PNG·WebP)만 올릴 수 있어요.")
     _clean_orphans()
+    waiting = db.row("SELECT COUNT(*) AS n FROM uploads WHERE user_id=? AND message_id IS NULL", (user_id,))["n"]
+    if waiting >= MAX_WAITING:
+        raise UploadError("보내지 않은 사진이 너무 많아요. 먼저 보내거나 빼 주세요.", 429)
     upload_id = secrets.token_hex(16)
     (folder() / f"{upload_id}.{kind[0]}").write_bytes(data)
     db.run(
