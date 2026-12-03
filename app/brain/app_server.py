@@ -80,12 +80,8 @@ class AppServerBrain:
         return [exe, "app-server", *safety.config_args(self.settings.codex_extra_config, self.settings.web_search)]
 
     def _environment(self) -> dict:
-        env = dict(os.environ)
-        env["CODEX_HOME"] = str(self.settings.codex_home)
-        # API 키 방식은 쓰지 않는다. 혹시 있어도 넘기지 않는다.
-        for key in ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"):
-            env.pop(key, None)
-        return env
+        # 고른 환경 변수만 넘긴다(API 키·터널 토큰 같은 다른 비밀값은 넘기지 않는다)
+        return safety.codex_environment(dict(os.environ), self.settings.codex_home)
 
     async def start(self) -> None:
         await self._ensure()

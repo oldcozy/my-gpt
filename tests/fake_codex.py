@@ -1,6 +1,7 @@
 """시험용 가짜 `codex app-server`. 진짜와 같은 모양으로 한 줄에 JSON 하나씩 주고받는다.
 
-환경 변수 FAKE_TOOLS=1이면 도구 서버가 붙은 척한다. FAKE_SANDBOX로 샌드박스 종류를 바꾼다.
+CODEX_HOME/fake.json의 {"tools": true}면 도구 서버가 붙은 척하고, {"sandbox": "..."}로 샌드박스 종류를 바꾼다.
+(앱은 코덱스에게 고른 환경 변수만 넘기므로 시험 설정은 파일로 받는다.)
 보낸 말이 "명령"이면 명령 실행 승인 요청을 보내고, 받은 답을 그대로 답으로 돌려준다.
 보낸 말이 "죽어"이면 답하다가 꺼진다.
 """
@@ -10,6 +11,11 @@ import os
 import sys
 
 threads = set()
+try:
+    with open(os.path.join(os.environ["CODEX_HOME"], "fake.json"), encoding="utf-8") as file:
+        OPTIONS = json.load(file)
+except (KeyError, OSError, ValueError):
+    OPTIONS = {}
 count = 0
 
 
@@ -21,7 +27,7 @@ def send(message):
 def thread_result(thread_id):
     return {
         "thread": {"id": thread_id},
-        "sandbox": {"type": os.environ.get("FAKE_SANDBOX", "readOnly"), "networkAccess": False},
+        "sandbox": {"type": OPTIONS.get("sandbox", "readOnly"), "networkAccess": False},
         "approvalPolicy": "never",
     }
 
@@ -32,7 +38,7 @@ for line in sys.stdin.buffer:
     if method == "initialize":
         send({"id": rid, "result": {"userAgent": "fake"}})
     elif method == "mcpServerStatus/list":
-        tools = {"run": {}} if os.environ.get("FAKE_TOOLS") else {}
+        tools = {"run": {}} if OPTIONS.get("tools") else {}
         send({"id": rid, "result": {"data": [{"name": "node_repl", "tools": tools}]}})
     elif method == "account/read":
         send({"id": rid, "result": {"account": {"type": "chatgpt", "email": "fake@example.com", "planType": "team"}}})

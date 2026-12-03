@@ -45,11 +45,8 @@ class ExecBrain:
         return exe
 
     def _environment(self) -> dict:
-        env = dict(os.environ)
-        env["CODEX_HOME"] = str(self.settings.codex_home)
-        for key in ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"):
-            env.pop(key, None)
-        return env
+        # 고른 환경 변수만 넘긴다(API 키·터널 토큰 같은 다른 비밀값은 넘기지 않는다)
+        return safety.codex_environment(dict(os.environ), self.settings.codex_home)
 
     def _run(self, args: list[str], stdin: str = "", key: str | None = None) -> tuple[int, str]:
         """코덱스를 한 번 돌리고 (끝난 값, 표준 출력)을 돌려준다. 다른 스레드에서 부른다."""

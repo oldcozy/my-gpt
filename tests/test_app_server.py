@@ -1,6 +1,7 @@
 """App Server 연결을 가짜 서버(tests/fake_codex.py)로 시험한다."""
 
 import asyncio
+import json
 import sys
 from pathlib import Path
 
@@ -100,8 +101,21 @@ def test_forget_removes_thread_files(settings):
     scenario(settings, steps)
 
 
+def fake_options(settings, options: dict) -> None:
+    settings.codex_home.mkdir(parents=True, exist_ok=True)
+    (settings.codex_home / "fake.json").write_text(json.dumps(options), encoding="utf-8")
+
+
+def test_codex_gets_only_chosen_environment(monkeypatch, tmp_path):
+    from app.brain import safety
+
+    environ = {"PATH": "/bin", "HOME": "/home/a", "CLOUDFLARE_TUNNEL_TOKEN": "secret", "OPENAI_API_KEY": "k", "MYGPT_X": "1"}
+    env = safety.codex_environment(environ, tmp_path)
+    assert env == {"PATH": "/bin", "HOME": "/home/a", "CODEX_HOME": str(tmp_path)}
+
+
 def test_refuses_when_tool_servers_attached(settings, monkeypatch):
-    monkeypatch.setenv("FAKE_TOOLS", "1")
+    fake_options(settings, {"tools": True})
 
     async def steps(brain):
         result = await ask(brain, "안녕")
@@ -112,7 +126,7 @@ def test_refuses_when_tool_servers_attached(settings, monkeypatch):
 
 
 def test_refuses_when_sandbox_is_not_read_only(settings, monkeypatch):
-    monkeypatch.setenv("FAKE_SANDBOX", "workspaceWrite")
+    fake_options(settings, {"sandbox": "workspaceWrite"})
 
     async def steps(brain):
         result = await ask(brain, "안녕")

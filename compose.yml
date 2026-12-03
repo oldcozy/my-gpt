@@ -7,10 +7,15 @@ services:
     build: .
     image: my-gpt:latest
     restart: unless-stopped
-    env_file:
-      - path: .env
-        required: false
+    # .env 전체를 넘기지 않는다: 거기 있는 터널 토큰 같은 다른 비밀값이 앱·코덱스에 들어오지 않게.
+    # 앱 설정(MYGPT_*)만 .env에서 골라 넘긴다(비어 있으면 앱 기본값).
     environment:
+      MYGPT_BRAIN: ${MYGPT_BRAIN:-}
+      MYGPT_MODEL: ${MYGPT_MODEL:-}
+      MYGPT_EFFORT: ${MYGPT_EFFORT:-}
+      MYGPT_WEB_SEARCH: ${MYGPT_WEB_SEARCH:-}
+      MYGPT_COOKIE_SECURE: ${MYGPT_COOKIE_SECURE:-}
+      MYGPT_CODEX_EXTRA_CONFIG: ${MYGPT_CODEX_EXTRA_CONFIG:-}
       MYGPT_HOST: 0.0.0.0
       MYGPT_PORT: 8200
       MYGPT_DATA_DIR: /data

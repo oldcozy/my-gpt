@@ -10,7 +10,7 @@
 | 포트 | `127.0.0.1:8200` (이 컴퓨터 안에서만 연다) |
 | 살아 있는지 | `GET http://127.0.0.1:8200/health` → 200 `{"ok":true}`. 로그인 없이 된다. |
 | compose | `compose.yml` + `compose.server.yml` (`.env`의 `COMPOSE_FILE`로 합친다) |
-| 설정 예시 | `.env.server.example` → 서버에서 `.env`로 복사 |
+| 설정 예시 | `.env.server.example` → 서버에서 `.env`로 복사. 앱 컨테이너에는 `.env` 전체가 아니라 `MYGPT_*` 값만 들어간다(`compose.yml`). 터널 토큰은 cloudflared에만 간다. 새 `MYGPT_*` 설정을 만들면 `compose.yml`에도 적는다 |
 | 자료 | 도커 볼륨 `my-gpt_mygpt_data` (`/data`): `mygpt.db`, `codex-home/`, `workdir/`, `uploads/`(붙인 사진·내 그림). 프로젝트 이름은 `compose.yml`의 `name: my-gpt`로 고정 |
 | DB 구조 바꾸기 | 앱이 켜질 때 `app/db.py`가 스스로 한다(없는 표 만들기·칸 더하기). 구조가 바뀌는 커밋은 `app/db.py`를 고친다 |
 | 배포 | `.github/workflows/ci.yml`(시험) → `deploy.yml`(노트북 러너 `mygpt-laptop`, infra `ci-cd/deploy.sh`). 틀: infra `ci-cd/templates/my-gpt/` |

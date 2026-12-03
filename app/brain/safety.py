@@ -38,6 +38,23 @@ LOCKED_CONFIG: tuple[str, ...] = (
 )
 
 
+# 코덱스에게 넘기는 환경 변수. 고른 것만 넘긴다: 서버 .env의 다른 비밀값(터널 토큰 등)이나 API 키가 새지 않게.
+# 실행에 필요한 것(경로·집 폴더·언어·인증서·프록시)과 Windows에서 프로그램이 도는 데 필요한 것뿐이다.
+CODEX_ENV_KEYS = (
+    "PATH", "HOME", "USER", "LOGNAME", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+    "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+    "PROGRAMDATA", "PROGRAMFILES", "HOMEDRIVE", "HOMEPATH", "USERNAME", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE",
+)
+
+
+def codex_environment(environ: dict, codex_home: Path) -> dict:
+    keep = {key.upper() for key in CODEX_ENV_KEYS}
+    env = {key: value for key, value in environ.items() if key.upper() in keep}
+    env["CODEX_HOME"] = str(codex_home)
+    return env
+
+
 def config_args(extra: tuple[str, ...] = (), web_search: bool = False) -> list[str]:
     """코덱스 실행 인자. 잠근 설정을 맨 뒤에 둬서 extra가 덮어쓰지 못하게 한다.
 
