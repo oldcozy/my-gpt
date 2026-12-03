@@ -80,3 +80,31 @@ def test_rules_match_the_web_search_setting():
     assert "웹 검색은 할 수 있어" not in persona.fixed_rules(False)
     for rules in (persona.fixed_rules(True), persona.fixed_rules(False)):
         assert "명령을 실행" in rules
+
+
+def test_personal_images_per_person(clients):
+    me, seul = clients("me"), clients("seul")
+    assert me.get("/api/me").json()["personal"] == {"background": None, "avatar": None}
+    assert me.get("/api/personal/background").status_code == 404
+    assert me.put("/api/personal/background", content=b"not an image").status_code == 400
+    assert me.put("/api/personal/secret", content=PNG).status_code == 404
+
+    first = me.put("/api/personal/background", content=PNG).json()["personal"]
+    assert first["background"] and first["avatar"] is None
+    assert me.get("/api/personal/background").content == PNG
+    # 다른 사람에게는 보이지 않는다
+    assert seul.get("/api/personal/background").status_code == 404
+    assert seul.get("/api/me").json()["personal"]["background"] is None
+
+    # 바꾸면 주소에 붙는 값이 바뀌고, 옛 파일은 지워진다
+    second = me.put("/api/personal/background", content=JPEG).json()["personal"]
+    assert second["background"] != first["background"]
+    assert me.get("/api/personal/background").headers["content-type"] == "image/jpeg"
+    assert me.put("/api/personal/avatar", content=PNG).status_code == 200
+    from app import uploads
+    assert len(list(uploads.folder().glob("personal-1-*"))) == 2
+
+    assert me.delete("/api/personal/background").json()["personal"]["background"] is None
+    assert me.get("/api/personal/background").status_code == 404
+    assert me.get("/api/personal/avatar").status_code == 200
+    assert clients().get("/api/personal/avatar").status_code == 401

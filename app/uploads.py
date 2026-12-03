@@ -120,3 +120,58 @@ def delete_for_conversation(conversation_id: int) -> None:
 def _clean_orphans() -> None:
     cutoff = (datetime.now(timezone.utc) - timedelta(hours=ORPHAN_HOURS)).isoformat(timespec="seconds")
     _remove(db.rows("SELECT id, ext FROM uploads WHERE message_id IS NULL AND created_at < ?", (cutoff,)))
+
+
+# ---------------------------------------------------------------- 내 그림(배경·프로필)
+# 사용자가 직접 가진 그림을 올려 화면을 꾸민다. 사람마다 따로이고, 그 사람의 기기 모두에 보인다.
+
+PERSONAL_KINDS = ("background", "avatar")
+
+
+def _personal_kind(kind: str) -> str:
+    if kind not in PERSONAL_KINDS:
+        raise UploadError("그런 그림 자리는 없어요.", 404)
+    return kind
+
+
+def personal_versions(user_id: int) -> dict:
+    """화면이 그림 주소 뒤에 붙일 값. 그림이 바뀌면 값도 바뀌어 새로 받아 간다. 없으면 None."""
+    found = {row["kind"]: row["file"].split(".")[0][-8:] for row in db.rows("SELECT kind, file FROM personal_images WHERE user_id=?", (user_id,))}
+    return {kind: found.get(kind) for kind in PERSONAL_KINDS}
+
+
+def personal_find(user_id: int, kind: str) -> dict:
+    found = db.row("SELECT * FROM personal_images WHERE user_id=? AND kind=?", (user_id, _personal_kind(kind)))
+    if not found or not (folder() / found["file"]).is_file():
+        raise UploadError("그림이 없어요.", 404)
+    found["path"] = folder() / found["file"]
+    return found
+
+
+def personal_delete(user_id: int, kind: str) -> None:
+    found = db.row("SELECT file FROM personal_images WHERE user_id=? AND kind=?", (user_id, _personal_kind(kind)))
+    if not found:
+        return
+    try:
+        (folder() / found["file"]).unlink(missing_ok=True)
+    except OSError:
+        pass
+    db.run("DELETE FROM personal_images WHERE user_id=? AND kind=?", (user_id, kind))
+
+
+def personal_save(user_id: int, kind: str, data: bytes) -> None:
+    _personal_kind(kind)
+    if not data:
+        raise UploadError("그림이 비어 있어요.")
+    if len(data) > MAX_BYTES:
+        raise UploadError("그림이 너무 커요. 6MB까지 올릴 수 있어요.", 413)
+    image = _kind(data)
+    if image is None:
+        raise UploadError("그림(JPEG·PNG·WebP)만 올릴 수 있어요.")
+    personal_delete(user_id, kind)
+    name = f"personal-{user_id}-{kind}-{secrets.token_hex(8)}.{image[0]}"
+    (folder() / name).write_bytes(data)
+    db.run(
+        "INSERT INTO personal_images(user_id, kind, file, mime, updated_at) VALUES(?, ?, ?, ?, ?)",
+        (user_id, kind, name, image[1], db.now()),
+    )

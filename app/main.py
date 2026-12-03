@@ -138,7 +138,7 @@ async def logout(request: Request, response: Response) -> dict:
 
 @app.get("/api/me")
 async def me(user: dict = Depends(auth.current_user)) -> dict:
-    return {"user": auth.public(user)}
+    return {"user": auth.public(user), "personal": uploads.personal_versions(user["id"])}
 
 
 @app.post("/api/password")
@@ -261,6 +261,30 @@ async def get_image(upload_id: str, user: dict = Depends(auth.current_user)) -> 
     if not found["path"].is_file():
         raise uploads.UploadError("사진을 찾지 못했어요.", 404)
     return FileResponse(found["path"], media_type=found["mime"], headers={"Cache-Control": "private, max-age=86400"})
+
+
+# ---------------------------------------------------------------- 내 그림(배경·프로필)
+
+
+@app.get("/api/personal/{kind}")
+async def get_personal(kind: str, user: dict = Depends(auth.current_user)) -> FileResponse:
+    found = uploads.personal_find(user["id"], kind)
+    return FileResponse(found["path"], media_type=found["mime"], headers={"Cache-Control": "private, max-age=31536000"})
+
+
+@app.put("/api/personal/{kind}")
+async def put_personal(kind: str, request: Request, user: dict = Depends(auth.current_user)) -> dict:
+    """내 그림을 올린다. 요청 몸통이 그대로 그림 파일이다."""
+    if int(request.headers.get("content-length") or 0) > uploads.MAX_BYTES:
+        raise uploads.UploadError("그림이 너무 커요. 6MB까지 올릴 수 있어요.", 413)
+    uploads.personal_save(user["id"], kind, await request.body())
+    return {"personal": uploads.personal_versions(user["id"])}
+
+
+@app.delete("/api/personal/{kind}")
+async def delete_personal(kind: str, user: dict = Depends(auth.current_user)) -> dict:
+    uploads.personal_delete(user["id"], kind)
+    return {"personal": uploads.personal_versions(user["id"])}
 
 
 # ---------------------------------------------------------------- 기억

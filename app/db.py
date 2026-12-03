@@ -63,6 +63,15 @@ CREATE TABLE IF NOT EXISTS uploads (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS uploads_message ON uploads(message_id);
+-- 사람마다 고르는 화면 그림(배경, 대화 상대 프로필). 파일은 data/uploads/<file>
+CREATE TABLE IF NOT EXISTS personal_images (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,                      -- background | avatar
+    file TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, kind)
+);
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
