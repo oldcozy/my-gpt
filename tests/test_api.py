@@ -117,3 +117,22 @@ def test_status_hides_account_from_non_admin(clients):
     assert "account" not in data["brain"]
     assert data["limits"]["five_hours"]["used_percent"] == 12
     assert data["limits"]["week"]["used_percent"] == 34
+
+
+def test_changed_rules_reach_ongoing_conversations(clients, brain):
+    """성격 글이 바뀌면, 하던 대화도 다음 말부터 새 안내를 따른다(지난 대화를 넣어 새 스레드로 갈아탄다)."""
+    client = clients("me")
+    conversation_id = client.post("/api/conversations").json()["id"]
+    client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "안녕"})
+    client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "또"})
+    assert brain.chats[-1].thread_id == "fake-1"  # 안내가 그대로면 같은 스레드를 쓴다
+
+    assert client.put("/api/settings/personality", json={"text": "너는 시를 좋아하는 친구야."}).status_code == 200
+    client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "말투 바뀌었어?"})
+    turn = brain.chats[-1]
+    assert turn.thread_id is None and turn.base_instructions.startswith("너는 시를 좋아하는 친구야.")
+    assert [m["content"] for m in turn.history][:2] == ["안녕", "들었어: 안녕"]  # 지난 대화를 들고 간다
+    assert brain.forgotten == ["fake-1"]  # 옛 스레드 기록은 지운다
+
+    client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "한 번 더"})
+    assert brain.chats[-1].thread_id == "fake-2"  # 그 뒤로는 새 스레드를 이어 쓴다

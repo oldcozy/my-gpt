@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 from typing import AsyncIterator
 
@@ -120,16 +121,24 @@ class ChatService:
 
     async def _run(self, live: LiveTurn, user: dict, conversation: dict, text: str, history: list[dict], images: list[str]) -> None:
         status, note = "error", "답하지 못했어요. 다시 해 주세요."
+        stale_thread: str | None = None
         try:
             # 이름·기억은 새 스레드를 만들 때만 쓰인다(첫 메시지이거나, 지난 스레드를 못 살렸을 때)
             if self.memories and not conversation["thread_id"]:
                 # 새 대화다. 지난 대화에서 아직 정리 못 한 기억을 마저 정리하고 시작한다.
                 await self.memories.flush(user["id"], skip=live.conversation_id)
             memories = memory.contents(user["id"])
+            base = persona.base_instructions(get_settings().web_search)
+            rules_hash = hashlib.sha256(base.encode("utf-8")).hexdigest()[:16]
+            thread_id = conversation["thread_id"]
+            if thread_id and conversation["rules_hash"] != rules_hash:
+                # 성격 글이나 할 수 있는 일(웹 검색 등)이 바뀌었다. 옛 스레드는 옛 안내를 그대로 따르므로,
+                # 지난 대화를 넣어 새 스레드로 갈아탄다. 그래야 하던 대화에도 바뀐 것이 바로 먹는다.
+                stale_thread, thread_id = thread_id, None
             turn = Turn(
                 text=text,
-                thread_id=conversation["thread_id"],
-                base_instructions=persona.base_instructions(get_settings().web_search),
+                thread_id=thread_id,
+                base_instructions=base,
                 developer_instructions=persona.developer_instructions(user, memories),
                 history=[{"role": m["role"], "content": m["content"]} for m in history],
                 images=images,
@@ -139,7 +148,11 @@ class ChatService:
                 if kind == "thread":
                     live.thread_id = event["id"]
                     if event["id"] != conversation["thread_id"]:
-                        db.run("UPDATE conversations SET thread_id=? WHERE id=?", (event["id"], live.conversation_id))
+                        # 새 스레드가 만들어졌다. 어떤 안내로 만들었는지도 같이 적어 둔다.
+                        db.run("UPDATE conversations SET thread_id=?, rules_hash=? WHERE id=?", (event["id"], rules_hash, live.conversation_id))
+                        if stale_thread:
+                            await self._forget(stale_thread, live.conversation_id)
+                            stale_thread = None
                 elif kind == "delta":
                     live.parts.append(event["text"])
                     live.publish({"type": "delta", "text": event["text"]})
@@ -201,11 +214,14 @@ class ChatService:
         db.run("DELETE FROM conversations WHERE id=?", (conversation_id,))
         # 코덱스 폴더에 남은 그 대화의 기록도 지운다. 지운 것은 정말 지워져야 한다.
         if conversation["thread_id"]:
-            try:
-                if not await self.brain.forget(conversation["thread_id"]):
-                    logger.warning("코덱스 쪽 대화 기록을 다 지우지 못했어요(대화 %s)", conversation_id)
-            except Exception:  # noqa: BLE001
-                logger.exception("코덱스 쪽 대화 기록을 지우지 못했어요(대화 %s)", conversation_id)
+            await self._forget(conversation["thread_id"], conversation_id)
+
+    async def _forget(self, thread_id: str, conversation_id: int) -> None:
+        try:
+            if not await self.brain.forget(thread_id):
+                logger.warning("코덱스 쪽 대화 기록을 다 지우지 못했어요(대화 %s)", conversation_id)
+        except Exception:  # noqa: BLE001
+            logger.exception("코덱스 쪽 대화 기록을 지우지 못했어요(대화 %s)", conversation_id)
 
     async def shutdown(self) -> None:
         tasks = [live.task for live in self.live.values() if live.task]
