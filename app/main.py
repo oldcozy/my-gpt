@@ -174,6 +174,17 @@ def _limits(raw: dict | None) -> dict | None:
     return {"five_hours": window(raw.get("primary")), "week": window(raw.get("secondary")), "plan": raw.get("planType")}
 
 
+# ---------------------------------------------------------------- 모델 고르기
+
+
+@app.get("/api/models")
+async def models(request: Request, user: dict = Depends(auth.current_user)) -> dict:
+    settings = get_settings()
+    found = await request.app.state.brain.models()
+    default = settings.model or next((item["id"] for item in found if item["default"]), None)
+    return {"models": found, "default_model": default, "default_effort": settings.effort or "medium"}
+
+
 # ---------------------------------------------------------------- 대화
 
 
@@ -193,6 +204,8 @@ async def conversation(conversation_id: int, request: Request, user: dict = Depe
     return {
         "id": found["id"],
         "title": found["title"],
+        "model": found["model"],
+        "effort": found["effort"],
         "messages": chat.messages_of(conversation_id),
         "live": conversation_id in service(request).live,
     }
@@ -221,10 +234,12 @@ async def send_message(
     text: str = Body(""),
     images: list[str] = Body(default_factory=list),
     web: bool = Body(False),
+    model: str | None = Body(None),
+    effort: str | None = Body(None),
     user: dict = Depends(auth.current_user),
 ) -> StreamingResponse:
     chats = service(request)
-    live = await chats.send(user, conversation_id, text, images, web)
+    live = await chats.send(user, conversation_id, text, images, web, model, effort)
     return sse(chats.watch(live, with_start=True))
 
 

@@ -15,6 +15,8 @@ const state = {
   currentId: null, // 열어 둔 대화. null이면 아직 만들지 않은 새 대화
   streaming: false,
   personal: { background: null, avatar: null }, // 내 그림이 있으면 주소 뒤에 붙일 값
+  models: [], // 고를 수 있는 모델들
+  choice: { model: null, effort: null }, // 지금 대화에서 쓸 모델·생각 깊이(비우면 기본값)
   status: null,
 };
 
@@ -328,6 +330,7 @@ function setStreaming(on) {
 
 function newChat() {
   state.currentId = null;
+  setChoice(savedChoice());
   $("#chat-title").textContent = "새 대화";
   showEmpty();
   showView("chat");
@@ -346,6 +349,7 @@ async function openConversation(id) {
   }
   state.currentId = id;
   $("#chat-title").textContent = data.title || "새 대화";
+  setChoice({ model: data.model, effort: data.effort });
   messagesBox.replaceChildren();
   if (!data.messages.length) showEmpty();
   let last = null;
@@ -417,7 +421,7 @@ async function sendMessage(text, images = [], web = false) {
     const response = await fetch(`/api/conversations/${id}/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, images: images.map((image) => image.id), web }),
+      body: JSON.stringify({ text, images: images.map((image) => image.id), web, ...state.choice }),
       credentials: "same-origin",
     });
     if (response.status === 401) {
@@ -866,6 +870,126 @@ $("#composer").addEventListener("submit", (event) => {
   sendMessage(text, images, web);
 });
 
+// ---------------------------------------------------------------- 모델·생각 깊이 고르기
+// 대화마다 따로 정한다. 새 대화는 이 기기에서 마지막으로 고른 것으로 시작한다.
+
+const EFFORT_NAMES = { low: "빠르게", medium: "보통", high: "깊게" };
+const CHOICE_KEY = "mygpt-choice";
+
+function savedChoice() {
+  try {
+    return JSON.parse(localStorage.getItem(CHOICE_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
+
+function modelInfo(id) {
+  return state.models.find((item) => item.id === id) || state.models.find((item) => item.id === state.defaults?.model) || null;
+}
+
+function setChoice({ model = null, effort = null } = {}) {
+  // 목록에 없는 모델(사라졌거나 아직 목록을 못 읽음)은 기본값으로
+  if (model && state.models.length && !state.models.some((item) => item.id === model)) model = null;
+  state.choice = { model: model || null, effort: effort || null };
+  paintChoice();
+}
+
+function paintChoice() {
+  const chip = $("#model");
+  const info = modelInfo(state.choice.model);
+  chip.hidden = !state.models.length;
+  if (!info) return;
+  const effort = state.choice.effort || state.defaults?.effort;
+  chip.replaceChildren(
+    el("span", { textContent: info.name.replace(/^GPT-/, "") }),
+    el("span", { className: "effort", textContent: EFFORT_NAMES[effort] || "" }),
+    el("span", { className: "caret", ariaHidden: "true", textContent: "▾" }),
+  );
+  chip.ariaLabel = `모델 ${info.name}, 생각 깊이 ${EFFORT_NAMES[effort] || "기본"}. 바꾸기`;
+}
+
+function choose(change) {
+  setChoice({ ...state.choice, ...change });
+  localStorage.setItem(CHOICE_KEY, JSON.stringify(state.choice));
+  paintMenu();
+}
+
+function paintMenu() {
+  const menu = $("#model-menu");
+  const current = modelInfo(state.choice.model);
+  const effort = state.choice.effort || state.defaults?.effort;
+  const list = el("div", { className: "mm-list", role: "radiogroup", ariaLabel: "모델" });
+  const recent = state.models.filter((item) => !item.old);
+  const older = state.models.filter((item) => item.old);
+  const option = (item) => {
+    const picked = current?.id === item.id;
+    const button = el(
+      "button",
+      { type: "button", className: "mm-option" + (picked ? " on" : ""), role: "radio", ariaChecked: String(picked) },
+      el("span", { className: "mm-name", textContent: item.name + (item.default ? " (기본)" : "") }),
+      el("span", { className: "mm-note", textContent: item.note }),
+      el("span", { className: "mm-check", ariaHidden: "true", textContent: picked ? "✓" : "" }),
+    );
+    button.onclick = () => choose({ model: item.id });
+    return button;
+  };
+  list.append(...recent.map(option));
+  if (older.length) {
+    const more = el("details", { className: "mm-older" }, el("summary", { textContent: `이전 세대 모델 ${older.length}개` }), ...older.map(option));
+    if (older.some((item) => item.id === current?.id)) more.open = true;
+    list.append(more);
+  }
+  const efforts = el("div", { className: "mm-efforts", role: "radiogroup", ariaLabel: "생각 깊이" });
+  for (const level of current?.efforts || Object.keys(EFFORT_NAMES)) {
+    const on = effort === level;
+    const button = el("button", { type: "button", className: "mm-effort" + (on ? " on" : ""), role: "radio", ariaChecked: String(on), textContent: EFFORT_NAMES[level] || level });
+    button.onclick = () => choose({ effort: level });
+    efforts.append(button);
+  }
+  menu.replaceChildren(
+    el("div", { className: "mm-head", textContent: "모델" }),
+    list,
+    el("div", { className: "mm-head", textContent: "생각 깊이" }),
+    efforts,
+    el("p", { className: "mm-help", textContent: "깊게 생각할수록, 똑똑한 모델일수록 느리고 한도를 많이 써요. 이 대화부터 적용돼요." }),
+  );
+}
+
+function toggleMenu(open = $("#model-menu").hidden) {
+  $("#model-menu").hidden = !open;
+  $("#model").ariaExpanded = String(open);
+  if (open) {
+    paintMenu();
+    $("#model-menu .on")?.focus();
+  }
+}
+
+async function loadModels() {
+  try {
+    const data = await api("/api/models");
+    state.models = data.models || [];
+    state.defaults = { model: data.default_model, effort: data.default_effort };
+  } catch {
+    state.models = [];
+  }
+  setChoice(state.currentId == null ? savedChoice() : state.choice);
+}
+
+$("#model").addEventListener("click", (event) => {
+  event.stopPropagation();
+  toggleMenu();
+});
+document.addEventListener("click", (event) => {
+  if (!$("#model-menu").hidden && !event.target.closest(".picker")) toggleMenu(false);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !$("#model-menu").hidden) {
+    toggleMenu(false);
+    $("#model").focus();
+  }
+});
+
 // ---------------------------------------------------------------- 웹 검색 단추
 // 누른 메시지 한 번만 웹을 찾아본다. 찾아보면 한도를 더 쓰고 10~20초 걸린다.
 
@@ -990,6 +1114,7 @@ async function start() {
   $("#app").hidden = false;
   $("#who").textContent = state.user.name;
   applyPersonal();
+  loadModels();
   newChat();
   refreshStatus();
 }

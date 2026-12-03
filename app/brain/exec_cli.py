@@ -156,10 +156,10 @@ class ExecBrain:
     def _args(self, turn: Turn, resume: bool, schema_path: str | None) -> list[str]:
         args = ["exec", "--json", "--skip-git-repo-check", "-C", str(self.settings.workdir)]
         args += safety.config_args(self.settings.codex_extra_config, self.settings.web_search)
-        if self.settings.model:
-            args += ["-m", self.settings.model]
-        if self.settings.effort:
-            args += ["-c", f'model_reasoning_effort="{self.settings.effort}"']
+        if turn.model or self.settings.model:
+            args += ["-m", turn.model or self.settings.model]
+        if turn.effort or self.settings.effort:
+            args += ["-c", f'model_reasoning_effort="{turn.effort or self.settings.effort}"']
         # 웹 검색은 찾아보기 전용 한 번짜리 실행에서만 켠다(잠근 설정 뒤에 둬서 이 값이 먹는다)
         web = "live" if turn.web and self.settings.web_search else "disabled"
         args += ["-c", f'web_search="{web}"']
@@ -232,6 +232,9 @@ class ExecBrain:
             yield {"type": "done", "text": text, "usage": usage}
         except BrainError as exc:
             yield {"type": "error", "message": str(exc)}
+
+    async def models(self) -> list[dict]:
+        return []  # 이 방식에서는 모델 목록을 읽지 않는다(설정의 모델만 쓴다)
 
     async def forget(self, thread_id: str) -> bool:
         """대화를 지울 때 코덱스 쪽 기록 파일도 지운다."""

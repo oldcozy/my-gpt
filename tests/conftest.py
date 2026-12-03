@@ -65,6 +65,16 @@ class FakeBrain:
 
     async def interrupt(self, thread_id): ...
 
+    async def models(self):
+        from app.brain.base import describe_model
+
+        return [
+            describe_model({"id": "gpt-6.2-sol", "displayName": "GPT-6.2-Sol", "isDefault": True, "description": "Fast",
+                            "supportedReasoningEfforts": [{"reasoningEffort": e} for e in ("low", "medium", "high", "xhigh")]}),
+            describe_model({"id": "gpt-6-luna", "displayName": "GPT-6-Luna", "description": "Fast and affordable",
+                            "supportedReasoningEfforts": [{"reasoningEffort": e} for e in ("low", "medium")]}),
+        ]
+
     async def forget(self, thread_id):
         self.forgotten.append(thread_id)
         return True

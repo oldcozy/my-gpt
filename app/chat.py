@@ -12,7 +12,7 @@ import logging
 from typing import AsyncIterator
 
 from app import db, memory, persona, uploads
-from app.brain.base import Brain, Turn
+from app.brain.base import EFFORTS, Brain, Turn
 from app.config import get_settings
 
 logger = logging.getLogger("mygpt.chat")
@@ -111,7 +111,16 @@ class ChatService:
         self.memories = memories
         self.live: dict[int, LiveTurn] = {}
 
-    async def send(self, user: dict, conversation_id: int, text: str, image_ids: list[str] | None = None, web: bool = False) -> LiveTurn:
+    async def send(
+        self,
+        user: dict,
+        conversation_id: int,
+        text: str,
+        image_ids: list[str] | None = None,
+        web: bool = False,
+        model: str | None = None,
+        effort: str | None = None,
+    ) -> LiveTurn:
         """사용자 말(과 사진)을 저장하고 답하기를 시작한다."""
         text = (text or "").strip()
         images = uploads.claim(user["id"], list(image_ids or []))
@@ -121,6 +130,7 @@ class ChatService:
             raise ChatError("웹 검색이 꺼져 있어요.")
         if web and not text:
             raise ChatError("무엇을 찾아볼지 적어 주세요.")
+        model, effort = await self._choice(model, effort)
         if len(text) > MAX_MESSAGE_CHARS:
             raise ChatError(f"한 번에 {MAX_MESSAGE_CHARS}자까지 보낼 수 있어요.")
         conversation = conversation_of(user["id"], conversation_id)
@@ -138,7 +148,8 @@ class ChatService:
             (conversation_id, stamp),
         )
         title = conversation["title"] or text.replace("\n", " ")[:TITLE_LENGTH] or "사진"
-        db.run("UPDATE conversations SET title=?, updated_at=? WHERE id=?", (title, stamp, conversation_id))
+        db.run("UPDATE conversations SET title=?, updated_at=?, model=?, effort=? WHERE id=?", (title, stamp, model, effort, conversation_id))
+        conversation = {**conversation, "model": model, "effort": effort}
 
         user_message = {"id": user_message_id, "role": "user", "content": text, "status": "done", "note": "", "created_at": stamp,
                         "images": [image["id"] for image in images]}
@@ -147,6 +158,20 @@ class ChatService:
         paths = [str(image["path"]) for image in images]
         live.task = asyncio.create_task(self._run(live, user, conversation, text, history, paths, web))
         return live
+
+    async def _choice(self, model: str | None, effort: str | None) -> tuple[str | None, str | None]:
+        """화면에서 고른 모델·생각 깊이를 확인한다. 목록에 없는 것은 받지 않는다."""
+        model = (model or "").strip() or None
+        effort = (effort or "").strip() or None
+        if effort and effort not in EFFORTS:
+            raise ChatError("그런 생각 깊이는 없어요.")
+        if model:
+            found = next((item for item in await self.brain.models() if item["id"] == model), None)
+            if found is None:
+                raise ChatError("그 모델은 지금 쓸 수 없어요. 다른 모델을 골라 주세요.")
+            if effort and effort not in found["efforts"]:
+                effort = None
+        return model, effort
 
     async def _search(self, live: LiveTurn, text: str, history: list[dict]) -> str:
         """[웹 검색]을 켠 메시지. 한 번짜리 스레드에서 찾아보고 요약만 돌려준다.
@@ -160,7 +185,7 @@ class ChatService:
         if before:
             request += f"\n(참고: 바로 앞에 물었던 것: {before[:SEARCH_CONTEXT_CHARS]})"
         found = ""
-        async for event in self.brain.chat(Turn(text=request, base_instructions=persona.SEARCH_RULES, ephemeral=True, web=True)):
+        async for event in self.brain.chat(Turn(text=request, base_instructions=persona.SEARCH_RULES, ephemeral=True, web=True, effort="low")):
             if event["type"] == "done":
                 found = event["text"].strip()
             elif event["type"] == "error":
@@ -200,6 +225,8 @@ class ChatService:
                 developer_instructions=persona.developer_instructions(user, memories),
                 history=[{"role": m["role"], "content": m["content"]} for m in carry],
                 images=images,
+                model=conversation.get("model"),
+                effort=conversation.get("effort"),
             )
             async for event in self.brain.chat(turn):
                 kind = event["type"]

@@ -24,6 +24,8 @@ class Turn:
     output_schema: dict | None = None  # 답을 정해진 JSON 모양으로 받을 때
     ephemeral: bool = False  # 남기지 않는 한 번짜리(기억 정리 등)
     images: list[str] = field(default_factory=list)  # 같이 보내는 사진 파일 경로(우리가 저장한 것만)
+    model: str | None = None  # 이 차례에 쓸 모델(비우면 설정의 기본값)
+    effort: str | None = None  # 생각 깊이 low·medium·high(비우면 설정의 기본값)
     web: bool = False  # 이 스레드에서 웹 검색을 쓸지. 대화 스레드는 늘 꺼 두고, 찾아보기 전용 한 번짜리 스레드만 켠다.
 
 
@@ -44,10 +46,38 @@ class Brain(Protocol):
     def chat(self, turn: Turn) -> AsyncIterator[dict]: ...
     async def interrupt(self, thread_id: str) -> None: ...
     async def forget(self, thread_id: str) -> bool: ...
+    async def models(self) -> list[dict]: ...
     async def rate_limits(self) -> dict | None: ...
     async def login_start(self) -> dict: ...
     async def login_cancel(self) -> None: ...
     async def logout(self) -> None: ...
+
+
+EFFORTS = ("low", "medium", "high")  # 화면에서 고를 수 있는 생각 깊이
+
+
+def describe_model(item: dict) -> dict:
+    """model/list의 한 줄을 화면에 쓸 모양으로. 설명은 이름의 갈래(Luna·Terra·Sol·Astra)로 쉬운 말을 붙인다."""
+    model_id = str(item.get("id") or item.get("model") or "")
+    family = next((name for name in ("luna", "terra", "sol", "astra") if name in model_id.lower()), "")
+    note = {
+        "luna": "가볍고 빨라요 · 한도를 아껴요",
+        "terra": "가벼워요 · 사진을 잘 봐요",
+        "sol": "빠르고 무난해요",
+        "astra": "가장 똑똑해요 · 느리고 한도를 많이 써요",
+    }.get(family, str(item.get("description") or ""))
+    description = str(item.get("description") or "").lower()
+    old = "previous" in description or "legacy" in description
+    efforts = [str(e.get("reasoningEffort")) for e in item.get("supportedReasoningEfforts") or [] if isinstance(e, dict)]
+    return {
+        "id": model_id,
+        "name": str(item.get("displayName") or model_id).strip(),
+        "note": note + (" · 이전 세대" if old else ""),
+        "old": old,
+        "default": bool(item.get("isDefault")),
+        "efforts": [e for e in EFFORTS if e in efforts] or list(EFFORTS),
+        "images": "image" in (item.get("inputModalities") or ["image"]),
+    }
 
 
 THREAD_ID = re.compile(r"^[0-9a-fA-F-]{16,64}$")

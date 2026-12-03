@@ -185,3 +185,31 @@ def test_web_button_searches_once_in_a_separate_thread(clients, brain):
     saved = client.get(f"/api/conversations/{conversation_id}").json()["messages"]
     assert saved[-2]["content"] == "회사 언제 세워졌어?"
     assert client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "", "web": True}).status_code == 400
+
+
+def test_pick_model_and_effort_per_conversation(clients, brain):
+    client = clients("me")
+    listed = client.get("/api/models").json()
+    assert [m["id"] for m in listed["models"]] == ["gpt-6.2-sol", "gpt-6-luna"]
+    assert listed["default_model"] == "gpt-6.2-sol"
+    luna = listed["models"][1]
+    assert "한도를 아껴요" in luna["note"] and luna["efforts"] == ["low", "medium"]
+
+    conversation_id = client.post("/api/conversations").json()["id"]
+    client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "안녕", "model": "gpt-6-luna", "effort": "low"})
+    assert (brain.chats[-1].model, brain.chats[-1].effort) == ("gpt-6-luna", "low")
+    saved = client.get(f"/api/conversations/{conversation_id}").json()
+    assert (saved["model"], saved["effort"]) == ("gpt-6-luna", "low")
+
+    # 그 모델이 못 하는 생각 깊이는 기본값으로
+    client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "깊게", "model": "gpt-6-luna", "effort": "high"})
+    assert (brain.chats[-1].model, brain.chats[-1].effort) == ("gpt-6-luna", None)
+    # 같은 대화에서 모델을 바꿀 수 있다(스레드는 그대로)
+    client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "바꿔", "model": "gpt-6.2-sol", "effort": "high"})
+    assert (brain.chats[-1].model, brain.chats[-1].effort, brain.chats[-1].thread_id) == ("gpt-6.2-sol", "high", "fake-1")
+    # 안 고르면 기본값
+    client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "그냥"})
+    assert (brain.chats[-1].model, brain.chats[-1].effort) == (None, None)
+
+    for bad in ({"model": "gpt-누군가"}, {"effort": "ultra"}):
+        assert client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "x", **bad}).status_code == 400

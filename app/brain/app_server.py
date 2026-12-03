@@ -20,7 +20,7 @@ from collections import deque
 from typing import AsyncIterator
 
 from app.brain import safety
-from app.brain.base import THREAD_ID, BrainError, Turn, history_block, remove_thread_files
+from app.brain.base import THREAD_ID, BrainError, Turn, describe_model, history_block, remove_thread_files
 from app.config import Settings
 
 logger = logging.getLogger("mygpt.brain")
@@ -30,6 +30,7 @@ REQUEST_TIMEOUT = 40.0  # 보통 요청의 답을 기다리는 시간(초)
 TURN_IDLE_TIMEOUT = 120.0  # 답하는 중에 이 시간 동안 아무 소식이 없으면 실패로 본다
 LOGIN_CODE_MINUTES = 15  # 기기 코드 유효 시간
 LIMITS_CACHE_SECONDS = 30.0
+MODELS_CACHE_SECONDS = 600.0
 
 
 def friendly_error(message: str) -> str:
@@ -60,6 +61,7 @@ class AppServerBrain:
         self._problem: str | None = None  # 안전 확인에서 걸린 이유
         self._stderr: deque[str] = deque(maxlen=20)
         self._limits: tuple[float, dict] | None = None
+        self._models: tuple[float, list[dict]] | None = None
         self._login: dict = {"status": "idle"}
         self.starts = 0  # 띄운 횟수(되살린 횟수 포함)
         self.declined = 0  # 거절한 서버 요청 수
@@ -360,8 +362,8 @@ class AppServerBrain:
             params["baseInstructions"] = turn.base_instructions
         if developer:
             params["developerInstructions"] = developer
-        if self.settings.model:
-            params["model"] = self.settings.model
+        if turn.model or self.settings.model:
+            params["model"] = turn.model or self.settings.model
         result = await self._request("thread/start", params)
         problem = safety.check_thread(result)
         if problem:
@@ -389,8 +391,10 @@ class AppServerBrain:
             items: list[dict] = [{"type": "text", "text": turn.text}] if turn.text else []
             items += [{"type": "localImage", "path": path} for path in turn.images]
             params: dict = {"threadId": thread_id, "input": items}
-            if self.settings.effort:
-                params["effort"] = self.settings.effort
+            if turn.model:
+                params["model"] = turn.model  # 이 차례부터 이 모델로
+            if turn.effort or self.settings.effort:
+                params["effort"] = turn.effort or self.settings.effort
             if turn.output_schema is not None:
                 params["outputSchema"] = turn.output_schema
             started = await self._request("turn/start", params)
@@ -449,6 +453,26 @@ class AppServerBrain:
             if registered and thread_id:
                 self._turns.pop(thread_id, None)
                 self._turn_ids.pop(thread_id, None)
+
+    async def models(self) -> list[dict]:
+        """고를 수 있는 모델들. 자주 바뀌지 않으니 잠깐 들고 있는다."""
+        if self._models and time.monotonic() - self._models[0] < MODELS_CACHE_SECONDS:
+            return self._models[1]
+        found: list[dict] = []
+        cursor = None
+        try:
+            await self._ensure()
+            for _ in range(10):
+                result = await self._request("model/list", {"cursor": cursor} if cursor else {})
+                found += [describe_model(item) for item in result.get("data") or [] if not item.get("hidden")]
+                cursor = result.get("nextCursor")
+                if not cursor:
+                    break
+        except BrainError:
+            return self._models[1] if self._models else []
+        if found:
+            self._models = (time.monotonic(), found)
+        return found
 
     async def forget(self, thread_id: str) -> bool:
         """대화를 지울 때 코덱스 쪽 기록도 지운다. 남은 것이 없으면 True."""

@@ -33,6 +33,8 @@ CREATE TABLE IF NOT EXISTS conversations (
     memory_upto INTEGER NOT NULL DEFAULT 0,  -- 여기까지의 메시지는 기억 정리를 마쳤다
     rules_hash TEXT,                         -- 스레드를 만들 때 쓴 성격 글·안내문의 지문
     context_tokens INTEGER NOT NULL DEFAULT 0, -- 지난번에 두뇌가 이 대화에서 읽은 양(입력 토큰)
+    model TEXT,                              -- 이 대화에서 고른 모델(비우면 기본값)
+    effort TEXT,                             -- 이 대화에서 고른 생각 깊이(비우면 기본값)
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -98,6 +100,9 @@ def init(path: Path) -> None:
         columns = {row["name"] for row in con.execute("PRAGMA table_info(conversations)")}
         if "rules_hash" not in columns:
             con.execute("ALTER TABLE conversations ADD COLUMN rules_hash TEXT")
+        if "model" not in columns:
+            con.execute("ALTER TABLE conversations ADD COLUMN model TEXT")
+            con.execute("ALTER TABLE conversations ADD COLUMN effort TEXT")
         if "context_tokens" not in columns:
             con.execute("ALTER TABLE conversations ADD COLUMN context_tokens INTEGER NOT NULL DEFAULT 0")
         # 켜질 때 '답하는 중'으로 남은 것은 앱이 꺼지면서 끊긴 것이다
