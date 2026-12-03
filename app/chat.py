@@ -194,11 +194,18 @@ class ChatService:
             await self.brain.interrupt(live.thread_id)
 
     async def delete(self, user: dict, conversation_id: int) -> None:
-        conversation_of(user["id"], conversation_id)
+        conversation = conversation_of(user["id"], conversation_id)
         if conversation_id in self.live:
             raise ChatError("답하는 중인 대화는 지울 수 없어요.", 409)
         uploads.delete_for_conversation(conversation_id)
         db.run("DELETE FROM conversations WHERE id=?", (conversation_id,))
+        # 코덱스 폴더에 남은 그 대화의 기록도 지운다. 지운 것은 정말 지워져야 한다.
+        if conversation["thread_id"]:
+            try:
+                if not await self.brain.forget(conversation["thread_id"]):
+                    logger.warning("코덱스 쪽 대화 기록을 다 지우지 못했어요(대화 %s)", conversation_id)
+            except Exception:  # noqa: BLE001
+                logger.exception("코덱스 쪽 대화 기록을 지우지 못했어요(대화 %s)", conversation_id)
 
     async def shutdown(self) -> None:
         tasks = [live.task for live in self.live.values() if live.task]

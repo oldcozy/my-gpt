@@ -20,7 +20,7 @@ from collections import deque
 from typing import AsyncIterator
 
 from app.brain import safety
-from app.brain.base import BrainError, Turn, history_block
+from app.brain.base import THREAD_ID, BrainError, Turn, history_block, remove_thread_files
 from app.config import Settings
 
 logger = logging.getLogger("mygpt.brain")
@@ -447,6 +447,30 @@ class AppServerBrain:
             if registered and thread_id:
                 self._turns.pop(thread_id, None)
                 self._turn_ids.pop(thread_id, None)
+
+    async def forget(self, thread_id: str) -> bool:
+        """대화를 지울 때 코덱스 쪽 기록도 지운다. 남은 것이 없으면 True."""
+        if thread_id in self._turns:
+            return False  # 답하는 중인 스레드는 지우지 않는다
+        if not THREAD_ID.match(thread_id or ""):
+            return True  # 스레드 id 모양이 아니면 지울 것이 없다
+        try:
+            await self._ensure()
+            await self._request("thread/delete", {"threadId": thread_id})
+        except BrainError as exc:
+            logger.info("코덱스에 스레드 지우기를 부탁하지 못해 파일을 직접 지워요: %s", exc)
+        self._loaded.discard(thread_id)
+        # 코덱스가 지웠어도 혹시 남은 기록 파일이 있으면 마저 지운다
+        await asyncio.to_thread(remove_thread_files, self.settings.codex_home, thread_id)
+        return not await asyncio.to_thread(self._has_files, thread_id)
+
+    def _has_files(self, thread_id: str) -> bool:
+        return any(
+            True
+            for folder in ("sessions", "archived_sessions")
+            if (self.settings.codex_home / folder).is_dir()
+            for _ in (self.settings.codex_home / folder).rglob(f"*-{thread_id}.jsonl")
+        )
 
     async def interrupt(self, thread_id: str) -> None:
         turn_id = self._turn_ids.get(thread_id)

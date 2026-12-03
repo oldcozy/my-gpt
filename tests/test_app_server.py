@@ -82,6 +82,24 @@ def test_resume_is_used_when_thread_exists(settings):
     scenario(settings, steps)
 
 
+def test_forget_removes_thread_files(settings):
+    sessions = settings.codex_home / "sessions" / "2026" / "12" / "03"
+    sessions.mkdir(parents=True)
+    mine = sessions / "rollout-2026-12-03T09-00-00-0a1b2c3d-1111-2222-3333-444455556666.jsonl"
+    other = sessions / "rollout-2026-12-03T09-00-01-0a1b2c3d-1111-2222-3333-444455557777.jsonl"
+    mine.write_text("{}")
+    other.write_text("{}")
+
+    async def steps(brain):
+        assert await brain.forget("0a1b2c3d-1111-2222-3333-444455556666") is True
+        assert not mine.exists() and other.exists()  # 그 스레드 것만 지운다
+        assert await brain.forget("*") is True  # 스레드 id 모양이 아니면 아무것도 지우지 않는다
+        assert await brain.forget("../../mygpt") is True
+        assert other.exists()
+
+    scenario(settings, steps)
+
+
 def test_refuses_when_tool_servers_attached(settings, monkeypatch):
     monkeypatch.setenv("FAKE_TOOLS", "1")
 

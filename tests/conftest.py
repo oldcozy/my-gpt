@@ -19,6 +19,7 @@ class FakeBrain:
         self.count = 0
         self.reply = None  # 정해 두면 이 글로 답한다
         self.fail = False
+        self.forgotten = []  # 지워 달라고 한 스레드
         self.memory_reply = '{"add": [], "update": [], "remove": []}'  # 기억 정리 물음에 주는 답
 
     @property
@@ -59,6 +60,10 @@ class FakeBrain:
         yield {"type": "done", "text": reply, "usage": {}}
 
     async def interrupt(self, thread_id): ...
+
+    async def forget(self, thread_id):
+        self.forgotten.append(thread_id)
+        return True
 
     def login_state(self):
         return {"status": "idle"}

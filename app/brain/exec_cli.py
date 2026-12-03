@@ -19,7 +19,7 @@ from typing import AsyncIterator
 
 from app.brain import safety
 from app.brain.app_server import friendly_error
-from app.brain.base import BrainError, Turn, history_block
+from app.brain.base import BrainError, Turn, history_block, remove_thread_files
 from app.config import Settings
 
 logger = logging.getLogger("mygpt.brain")
@@ -229,6 +229,13 @@ class ExecBrain:
             yield {"type": "done", "text": text, "usage": usage}
         except BrainError as exc:
             yield {"type": "error", "message": str(exc)}
+
+    async def forget(self, thread_id: str) -> bool:
+        """대화를 지울 때 코덱스 쪽 기록 파일도 지운다."""
+        if thread_id in self._running:
+            return False
+        await asyncio.to_thread(remove_thread_files, self.settings.codex_home, thread_id)
+        return True
 
     async def interrupt(self, thread_id: str) -> None:
         proc = self._running.get(thread_id)

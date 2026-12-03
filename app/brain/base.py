@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import AsyncIterator, Protocol
 
 
@@ -40,10 +42,35 @@ class Brain(Protocol):
     async def status(self) -> dict: ...
     def chat(self, turn: Turn) -> AsyncIterator[dict]: ...
     async def interrupt(self, thread_id: str) -> None: ...
+    async def forget(self, thread_id: str) -> bool: ...
     async def rate_limits(self) -> dict | None: ...
     async def login_start(self) -> dict: ...
     async def login_cancel(self) -> None: ...
     async def logout(self) -> None: ...
+
+
+THREAD_ID = re.compile(r"^[0-9a-fA-F-]{16,64}$")
+
+
+def remove_thread_files(codex_home: Path, thread_id: str) -> int:
+    """코덱스 폴더에 남은 그 스레드의 기록 파일을 지운다. 지운 개수를 돌려준다.
+
+    스레드 id 모양(16진수와 -)이 아니면 아무것도 하지 않는다. 파일 이름 끝이 `-<id>.jsonl`인 것만 지운다.
+    """
+    if not THREAD_ID.match(thread_id or ""):
+        return 0
+    removed = 0
+    for folder in ("sessions", "archived_sessions"):
+        root = codex_home / folder
+        if not root.is_dir():
+            continue
+        for path in root.rglob(f"*-{thread_id}.jsonl"):
+            try:
+                path.unlink()
+                removed += 1
+            except OSError:
+                pass
+    return removed
 
 
 def history_block(history: list[dict], limit_chars: int = 12000) -> str:

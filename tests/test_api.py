@@ -102,12 +102,13 @@ def test_people_cannot_see_each_others_conversations(clients):
     assert seul.get(f"/api/conversations/{conversation_id}/stream").status_code == 404
 
 
-def test_delete_conversation(clients):
+def test_delete_conversation(clients, brain):
     client = clients("me")
     conversation_id = client.post("/api/conversations").json()["id"]
     client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "안녕"})
     assert client.delete(f"/api/conversations/{conversation_id}").status_code == 200
     assert client.get(f"/api/conversations/{conversation_id}").status_code == 404
+    assert brain.forgotten == ["fake-1"]  # 코덱스 쪽 기록도 지워 달라고 했다
 
 
 def test_status_hides_account_from_non_admin(clients):
