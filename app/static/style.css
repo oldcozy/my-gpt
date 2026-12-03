@@ -71,6 +71,10 @@ h1 { font-size: 1.05rem; margin: 0; font-weight: 600; }
 .bubble code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .9em; }
 .bubble :not(pre) > code { background: var(--mine); padding: 1px 5px; border-radius: 5px; }
 .bubble ul, .bubble ol { margin: 0 0 .6em; padding-left: 1.3em; white-space: normal; }
+.bubble li { margin: .15em 0; }
+.bubble h4 { font-size: 1.02rem; margin: 1em 0 .4em; white-space: normal; }
+.bubble h4:first-child { margin-top: 0; }
+.bubble hr { border: 0; border-top: 1px solid var(--line); margin: .9em 0; }
 .typing::after { content: "●"; color: var(--accent); animation: blink 1s infinite; margin-left: 2px; font-size: .7em; vertical-align: middle; }
 @keyframes blink { 50% { opacity: .2; } }
 @media (prefers-reduced-motion: reduce) { .typing::after { animation: none; } }

@@ -1,13 +1,14 @@
 """진짜 코덱스를 불러 보는 손 시험(한도를 쓴다). 자동 시험(pytest)에는 들어가지 않는다.
 
 사용: python -m tests.live_brain "첫 질문" "둘째 질문" ...
-연결 방식은 설정(MYGPT_BRAIN)을 따른다.
+연결 방식은 설정(MYGPT_BRAIN)을 따른다. 성격 글은 앱의 기본 글(app/persona.py)을 쓴다.
 """
 
 import asyncio
 import sys
 import time
 
+from app import persona
 from app.brain import make_brain
 from app.brain.base import Turn
 from app.config import get_settings
@@ -19,13 +20,14 @@ async def main(questions: list[str]) -> None:
     status = await brain.status()
     status["account"] = bool(status.get("account"))
     print("상태:", status, file=out)
+    instructions = persona.DEFAULT_PERSONALITY + "\n\n" + persona.FIXED_RULES
     thread_id = None
     for text in questions:
         began = time.time()
         first = None
         count = 0
         print("나:", text, file=out)
-        async for event in brain.chat(Turn(text=text, thread_id=thread_id, base_instructions="너는 다정한 친구야. 반말로 짧게 답해.")):
+        async for event in brain.chat(Turn(text=text, thread_id=thread_id, base_instructions=instructions, ephemeral=True)):
             if event["type"] == "thread":
                 thread_id = event["id"]
             elif event["type"] == "delta":
@@ -37,6 +39,7 @@ async def main(questions: list[str]) -> None:
             else:
                 print("오류:", event, file=out)
     await brain.stop()
+    out.flush()
 
 
 if __name__ == "__main__":

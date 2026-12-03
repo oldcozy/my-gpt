@@ -78,18 +78,42 @@ function renderText(text) {
       html += `<pre><code>${escapeHtml(code)}</code></pre>`;
       return;
     }
-    for (const block of part.split(/\n{2,}/)) {
-      const lines = block.split("\n").filter((line) => line.trim() !== "");
-      if (!lines.length) continue;
-      const bullets = lines.every((line) => /^\s*[-*•]\s+/.test(line));
-      const numbers = lines.every((line) => /^\s*\d+[.)]\s+/.test(line));
-      if (bullets || numbers) {
-        const items = lines.map((line) => `<li>${inline(line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, ""))}</li>`).join("");
-        html += bullets ? `<ul>${items}</ul>` : `<ol>${items}</ol>`;
-      } else {
-        html += `<p>${inline(lines.join("\n").replace(/^#{1,6}\s+/gm, ""))}</p>`;
+    // 줄마다 종류(제목·목록·보통 글)를 보고, 같은 종류가 이어지면 한 덩어리로 묶는다.
+    let kind = null;
+    let group = [];
+    const flush = () => {
+      if (!group.length) return;
+      if (kind === "ul" || kind === "ol") html += `<${kind}>${group.map((item) => `<li>${inline(item)}</li>`).join("")}</${kind}>`;
+      else html += `<p>${inline(group.join("\n"))}</p>`;
+      group = [];
+    };
+    for (const line of part.split("\n")) {
+      if (line.trim() === "") {
+        flush();
+        kind = null;
+        continue;
       }
+      const heading = line.match(/^\s*#{1,6}\s+(.*)$/);
+      if (heading) {
+        flush();
+        kind = null;
+        html += `<h4>${inline(heading[1].replace(/\s*#+\s*$/, ""))}</h4>`;
+        continue;
+      }
+      if (/^\s*(?:-{3,}|\*{3,})\s*$/.test(line)) {
+        flush();
+        kind = null;
+        html += "<hr>";
+        continue;
+      }
+      const bullet = line.match(/^\s*[-*•]\s+(.*)$/);
+      const number = line.match(/^\s*\d+[.)]\s+(.*)$/);
+      const next = bullet ? "ul" : number ? "ol" : "p";
+      if (next !== kind) flush();
+      kind = next;
+      group.push(bullet ? bullet[1] : number ? number[1] : line);
     }
+    flush();
   });
   return html;
 }
