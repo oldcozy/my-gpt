@@ -213,3 +213,14 @@ def test_pick_model_and_effort_per_conversation(clients, brain):
 
     for bad in ({"model": "gpt-누군가"}, {"effort": "ultra"}):
         assert client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "x", **bad}).status_code == 400
+
+
+def test_screen_files_carry_a_version(clients):
+    client = clients("me")
+    page = client.get("/")
+    assert page.status_code == 200 and page.headers["cache-control"] == "no-cache"
+    version = page.text.split('/app.js?v=')[1][:10]
+    assert f'/style.css?v={version}"' in page.text
+    assert f'from "/draw.js?v={version}"' in client.get(f"/app.js?v={version}").text
+    assert client.get(f"/style.css?v={version}").status_code == 200
+    assert client.get("/index.html").text == page.text

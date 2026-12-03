@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 from contextlib import asynccontextmanager
@@ -386,4 +387,31 @@ async def codex_logout(request: Request, user: dict = Depends(auth.current_admin
 
 
 # 화면. 맨 뒤에 둬서 위의 주소들이 먼저 잡히게 한다.
+# 휴대폰 브라우저·Cloudflare가 옛 화면 파일을 들고 있지 않게, 화면 파일 주소에 내용으로 만든 버전을 붙인다.
+# 파일이 바뀌면 주소가 바뀌니 새로 받는다(index.html과 app.js 안의 주소만 바꿔서 내준다).
+ASSET_VERSION = hashlib.sha256(b"".join(path.read_bytes() for path in sorted(STATIC.iterdir()) if path.is_file())).hexdigest()[:10]
+VERSIONED = {
+    "index.html": (('href="/style.css"', f'href="/style.css?v={ASSET_VERSION}"'), ('src="/app.js"', f'src="/app.js?v={ASSET_VERSION}"')),
+    "app.js": (('from "/draw.js"', f'from "/draw.js?v={ASSET_VERSION}"'),),
+}
+
+
+def versioned(name: str, media_type: str) -> Response:
+    text = (STATIC / name).read_text(encoding="utf-8")
+    for old, new in VERSIONED[name]:
+        text = text.replace(old, new)
+    return Response(text, media_type=media_type, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/", include_in_schema=False)
+@app.get("/index.html", include_in_schema=False)
+async def index_page() -> Response:
+    return versioned("index.html", "text/html; charset=utf-8")
+
+
+@app.get("/app.js", include_in_schema=False)
+async def app_script() -> Response:
+    return versioned("app.js", "text/javascript; charset=utf-8")
+
+
 app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
