@@ -55,6 +55,10 @@
         새 대화
       </button>
       <nav id="conversation-list"></nav>
+      <button class="side-btn install" id="install" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M12 8v7M8.8 11.8 12 15l3.2-3.2"/></svg>
+        홈 화면에 추가
+      </button>
       <div class="drawer-foot">
         <button class="link" data-view="memory">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"/></svg>
@@ -108,6 +112,14 @@
     <section id="view-memory" class="view" hidden></section>
     <section id="view-settings" class="view" hidden></section>
   </div>
+
+  <!-- 홈 화면에 추가 안내(브라우저가 바로 설치 창을 못 띄울 때) -->
+  <dialog id="install-help" class="install-help" aria-labelledby="install-title">
+    <h2 id="install-title">홈 화면에 추가하기</h2>
+    <ol id="install-steps"></ol>
+    <p class="small">추가하면 앱처럼 주소창 없이 열려요.</p>
+    <form method="dialog"><button class="primary">알겠어요</button></form>
+  </dialog>
 
   <script src="/app.js" type="module"></script>
 </body>

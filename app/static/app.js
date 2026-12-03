@@ -583,6 +583,60 @@ function memoryRow(memory) {
   return row;
 }
 
+// ---------------------------------------------------------------- 홈 화면에 추가
+// 안드로이드 Chrome·삼성 인터넷은 설치 창을 바로 띄운다. 아이폰 Safari는 그런 길이 없어 방법을 보여 준다.
+// 이미 홈 화면에서 연 앱이면 단추를 숨긴다.
+
+let installPrompt = null;
+
+function installed() {
+  return window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+}
+
+function paintInstall() {
+  $("#install").hidden = installed();
+}
+
+function installSteps() {
+  const ua = navigator.userAgent;
+  const apple = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  if (apple) {
+    return [
+      "Safari로 이 주소를 열어요(다른 앱 안의 브라우저라면 Safari로 열기).",
+      "아래쪽(아이패드는 위쪽)의 공유 단추(네모에서 화살표가 나오는 모양)를 눌러요.",
+      "목록을 내려 '홈 화면에 추가'를 누르고, 오른쪽 위 '추가'를 눌러요.",
+    ];
+  }
+  if (/Android/.test(ua)) {
+    return ["브라우저 오른쪽 위(또는 아래)의 메뉴 단추(⋮ 또는 ≡)를 눌러요.", "'홈 화면에 추가' 또는 '앱 설치'를 누르고 '추가'를 눌러요."];
+  }
+  return ["주소창 오른쪽의 설치 아이콘을 누르거나, 브라우저 메뉴에서 '앱 설치' 또는 '홈 화면에 추가'를 골라요."];
+}
+
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault(); // 브라우저가 멋대로 띄우지 않게 하고, 단추를 누를 때 띄운다
+  installPrompt = event;
+});
+window.addEventListener("appinstalled", () => {
+  installPrompt = null;
+  paintInstall();
+});
+window.matchMedia("(display-mode: standalone)").addEventListener?.("change", paintInstall);
+
+$("#install").addEventListener("click", async () => {
+  if (installPrompt) {
+    const prompt = installPrompt;
+    installPrompt = null; // 한 번만 쓸 수 있다
+    prompt.prompt();
+    await prompt.userChoice.catch(() => null);
+    paintInstall();
+    return;
+  }
+  $("#install-steps").replaceChildren(...installSteps().map((step) => el("li", { textContent: step })));
+  $("#install-help").showModal();
+});
+paintInstall();
+
 // ---------------------------------------------------------------- 설정
 
 let loginTimer = null;

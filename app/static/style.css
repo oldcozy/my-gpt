@@ -613,3 +613,16 @@ input:focus, .field:focus { outline: 2px solid var(--focus); outline-offset: -1p
 .mm-help { color: var(--soft); font-size: .76rem; margin: 4px 10px 6px; line-height: 1.5; }
 [data-theme="comic"] .model-menu { border: 2.5px solid var(--c-ink); box-shadow: 3px 3px 0 var(--c-ink); }
 [data-theme="comic"] .mm-effort.on { border: 2px solid var(--c-ink); background: var(--c-yellow); }
+
+/* ---------------------------------------------------------------- 홈 화면에 추가 */
+.side-btn.install { flex: none; margin-top: 4px; color: var(--soft); font-weight: 500; }
+.install-help {
+  width: min(360px, calc(100vw - 32px)); padding: 20px 20px 16px; border: 1px solid var(--line); border-radius: 18px;
+  background: var(--surface); color: var(--ink); box-shadow: var(--shadow);
+}
+.install-help::backdrop { background: rgb(0 0 0 / .4); }
+.install-help h2 { margin: 0 0 10px; font-size: 1.05rem; }
+.install-help ol { margin: 0 0 10px; padding-left: 1.2em; line-height: 1.6; display: grid; gap: 6px; }
+.install-help form { display: flex; justify-content: flex-end; margin-top: 12px; }
+[data-theme="comic"] .side-btn.install { background: var(--surface); font-weight: 700; color: var(--ink); }
+[data-theme="comic"] .install-help { border: 2.5px solid var(--c-ink); box-shadow: 3px 3px 0 var(--c-ink); }
