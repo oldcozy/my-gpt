@@ -213,6 +213,54 @@ function closeDrawer() {
   $("#scrim").hidden = true;
 }
 
+// 휴대폰: 열린 서랍을 왼쪽으로 밀어서 닫는다. 손가락을 따라 움직이고, 충분히 밀었거나 빠르게 밀면 닫힌다.
+function swipeToClose() {
+  const drawer = $("#drawer");
+  const scrim = $("#scrim");
+  let start = null; // { x, y, time, dx, sideways }
+
+  const reset = () => {
+    drawer.style.transition = drawer.style.transform = scrim.style.transition = scrim.style.opacity = "";
+  };
+  const onStart = (event) => {
+    if (!drawer.classList.contains("open") || event.touches.length !== 1) return;
+    if (getComputedStyle(drawer).position !== "fixed") return; // 넓은 화면에서는 서랍이 늘 열려 있다
+    const touch = event.touches[0];
+    start = { x: touch.clientX, y: touch.clientY, time: performance.now(), dx: 0, sideways: null };
+  };
+  const onMove = (event) => {
+    if (!start) return;
+    const touch = event.touches[0];
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (start.sideways === null) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      start.sideways = Math.abs(dx) > Math.abs(dy); // 위아래로 움직이면 목록 넘기기로 둔다
+      if (!start.sideways) return (start = null);
+    }
+    start.dx = Math.min(0, dx);
+    drawer.style.transition = scrim.style.transition = "none";
+    drawer.style.transform = `translateX(${start.dx}px)`;
+    scrim.style.opacity = String(1 + start.dx / drawer.offsetWidth);
+  };
+  const onEnd = () => {
+    if (!start) return;
+    const { dx, time, sideways } = start;
+    start = null;
+    if (!sideways) return;
+    const fast = dx / (performance.now() - time) < -0.5; // 0.5px/ms보다 빠르게 밀면
+    reset();
+    if (dx < -drawer.offsetWidth * 0.3 || (fast && dx < -30)) closeDrawer();
+  };
+  for (const target of [drawer, scrim]) {
+    target.addEventListener("touchstart", onStart, { passive: true });
+    target.addEventListener("touchmove", onMove, { passive: true });
+    target.addEventListener("touchend", onEnd);
+    target.addEventListener("touchcancel", onEnd);
+  }
+}
+swipeToClose();
+
 function pageHeader(title) {
   const back = el("button", { className: "icon", textContent: "←", ariaLabel: "대화로 돌아가기" });
   back.onclick = () => showView("chat");

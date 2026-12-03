@@ -240,7 +240,8 @@ button.icon:active, .link:active, .side-btn:active, .attach:active { background:
   box-shadow: 0 0 40px rgb(0 0 0 / .18);
 }
 #drawer.open { transform: none; visibility: visible; }
-#scrim { position: fixed; inset: 0; background: rgb(0 0 0 / .4); z-index: 10; }
+#scrim { position: fixed; inset: 0; background: rgb(0 0 0 / .4); z-index: 10; touch-action: none; }
+#drawer { touch-action: pan-y; } /* 옆으로 미는 것은 서랍 닫기(app.js swipeToClose)가 받는다 */
 .drawer-head { display: flex; align-items: center; justify-content: space-between; padding-left: 8px; min-height: 44px; }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 1.02rem; }
 .brand img { border-radius: 8px; display: block; }
