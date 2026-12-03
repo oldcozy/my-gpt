@@ -1,5 +1,7 @@
 // My GPT 화면. 빌드 없이 그대로 도는 자바스크립트.
 
+import { drawBlock, escapeHtml, tableAt } from "/draw.js";
+
 const $ = (selector, root = document) => root.querySelector(selector);
 const el = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
@@ -114,7 +116,6 @@ async function readEvents(response, handle) {
 
 // ---------------------------------------------------------------- 글 꾸미기(아주 작은 마크다운)
 
-const escapeHtml = (text) => text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 function inline(text) {
   return escapeHtml(text)
@@ -125,10 +126,13 @@ function inline(text) {
 
 function renderText(text) {
   let html = "";
-  text.split("```").forEach((part, index) => {
+  const parts = text.split("```");
+  parts.forEach((part, index) => {
     if (index % 2) {
-      const code = part.replace(/^[^\n]*\n/, "").replace(/\n$/, "");
-      html += `<pre><code>${escapeHtml(code)}</code></pre>`;
+      const language = (part.match(/^([^\n]*)\n/)?.[1] || (part.includes("\n") ? "" : part)).trim().toLowerCase();
+      const code = part.replace(/^[^\n]*\n?/, "").replace(/\n$/, "");
+      // 그래프·구조도 블록이면 그림으로, 아니면 코드 그대로
+      html += drawBlock(language, code, index < parts.length - 1) ?? `<pre><code>${escapeHtml(code)}</code></pre>`;
       return;
     }
     // 줄마다 종류(제목·목록·보통 글)를 보고, 같은 종류가 이어지면 한 덩어리로 묶는다.
@@ -140,7 +144,17 @@ function renderText(text) {
       else html += `<p>${inline(group.join("\n"))}</p>`;
       group = [];
     };
-    for (const line of part.split("\n")) {
+    const lines = part.split("\n");
+    for (let at = 0; at < lines.length; at++) {
+      const line = lines[at];
+      const table = tableAt(lines, at, inline);
+      if (table) {
+        flush();
+        kind = null;
+        html += table.html;
+        at = table.next - 1;
+        continue;
+      }
       if (line.trim() === "") {
         flush();
         kind = null;
