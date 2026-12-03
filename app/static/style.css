@@ -589,7 +589,8 @@ input:focus, .field:focus { outline: 2px solid var(--focus); outline-offset: -1p
 .model-chip .caret { color: var(--soft); font-size: .7rem; }
 .model-chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .model-menu {
-  position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); z-index: 30;
+  /* 자리·크기는 열 때 app.js(placeMenu)가 화면 안에 맞춘다 */
+  position: fixed; z-index: 30; overscroll-behavior: contain;
   width: min(330px, calc(100vw - 24px)); max-height: min(70dvh, 520px); overflow-y: auto;
   background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow);
   padding: 8px; text-align: left;

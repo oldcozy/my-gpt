@@ -1010,14 +1010,30 @@ function paintMenu() {
   );
 }
 
+// 단추 바로 위에 띄우되, 좁은 화면에서도 옆이나 위가 잘리지 않게 화면 안으로 당긴다.
+function placeMenu() {
+  const menu = $("#model-menu");
+  if (menu.hidden) return;
+  const chip = $("#model").getBoundingClientRect();
+  const width = Math.min(330, document.documentElement.clientWidth - 24);
+  const left = Math.max(12, Math.min(chip.left + chip.width / 2 - width / 2, document.documentElement.clientWidth - 12 - width));
+  menu.style.width = `${width}px`;
+  menu.style.left = `${left}px`;
+  menu.style.bottom = `${Math.max(8, window.innerHeight - chip.top + 8)}px`;
+  menu.style.maxHeight = `${Math.max(160, Math.min(520, chip.top - 16))}px`;
+}
+
 function toggleMenu(open = $("#model-menu").hidden) {
   $("#model-menu").hidden = !open;
   $("#model").ariaExpanded = String(open);
   if (open) {
     paintMenu();
-    $("#model-menu .on")?.focus();
+    placeMenu();
+    $("#model-menu .on")?.focus({ preventScroll: true });
   }
 }
+window.addEventListener("resize", placeMenu);
+window.visualViewport?.addEventListener("resize", placeMenu);
 
 async function loadModels() {
   try {
