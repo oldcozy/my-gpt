@@ -25,11 +25,11 @@ jobs:
     # 44개: 깨끗한 리눅스 컨테이너(python:3.12-slim)에서 5초(2026-12-03 잼)
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       # Dockerfile과 같은 파이썬 버전
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -46,7 +46,7 @@ jobs:
     # 노트북에서 빌드가 깨지기 전에 여기서 먼저 본다(코덱스 받기·pip 포함). 캐시 없이 2~4분
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: 빌드
