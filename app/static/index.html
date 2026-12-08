@@ -113,6 +113,17 @@
     <section id="view-settings" class="view" hidden></section>
   </div>
 
+  <!-- 사진 크게 보기 -->
+  <dialog id="viewer" class="viewer" aria-label="사진 크게 보기">
+    <img alt="">
+    <button type="button" class="viewer-close" aria-label="닫기">✕</button>
+  </dialog>
+  <!-- 업데이트 소식(못 본 것이 있으면 앱을 열 때 한 번) -->
+  <dialog id="changes" class="install-help changes" aria-labelledby="changes-title">
+    <h2 id="changes-title">새로 바뀐 것</h2>
+    <div id="changes-list"></div>
+    <form method="dialog"><button class="primary">확인</button></form>
+  </dialog>
   <!-- 홈 화면에 추가 안내(브라우저가 바로 설치 창을 못 띄울 때) -->
   <dialog id="install-help" class="install-help" aria-labelledby="install-title">
     <h2 id="install-title">홈 화면에 추가하기</h2>

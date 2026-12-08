@@ -1,4 +1,4 @@
-from app import auth
+from app import auth, config, persona
 from tests.conftest import PASSWORD, events
 
 
@@ -188,6 +188,45 @@ def test_web_button_searches_once_in_a_separate_thread(clients, brain):
     assert client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "", "web": True}).status_code == 400
 
 
+def test_brain_decides_to_search_without_button(clients, brain):
+    client = clients("me")
+    conversation_id = client.post("/api/conversations").json()["id"]
+
+    # 찾아볼 필요가 없으면 표시 없이 바로 답하고, 찾아보지 않는다
+    client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "안녕"})
+    assert not any(turn.web for turn in brain.turns)
+
+    # 두뇌가 맨 앞에 찾아보기 표시를 하면: 찾아보고, 같은 스레드에서 찾은 내용으로 이어서 답한다
+    brain.replies = ["[[찾아보기: 오늘 서울 날씨]]", "오늘 서울은 맑아 (example.com)"]
+    got = events(client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "오늘 날씨 어때?"}))
+    assert any(e.get("status") in ("searching", "thinking") for e in got)
+    assert not any("[[찾아보기" in (e.get("text") or "") for e in got)  # 표시는 화면에 가지 않는다
+    search = [turn for turn in brain.turns if turn.web]
+    assert len(search) == 1 and search[0].ephemeral
+    assert "찾아볼 것: 오늘 서울 날씨" in search[0].text and "오늘 날씨 어때?" in search[0].text
+    assert not search[0].developer_instructions  # 이름·기억은 넘기지 않는다
+    follow = brain.chats[-1]
+    assert follow.thread_id == "fake-1" and follow.text.startswith("[웹에서 찾은 내용]\n- 1994년에 세워짐")
+    assert follow.text.endswith(persona.AFTER_SEARCH)
+    saved = client.get(f"/api/conversations/{conversation_id}").json()["messages"]
+    assert saved[-2]["content"] == "오늘 날씨 어때?" and saved[-1]["content"] == "오늘 서울은 맑아 (example.com)"
+
+    # 찾은 뒤에 또 표시해도 다시 찾지 않는다(한 메시지에 한 번)
+    brain.replies = ["[[찾아보기: 또]]", "[[찾아보기: 또또]]"]
+    client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "더 알려 줘"})
+    assert len([turn for turn in brain.turns if turn.web]) == 2
+
+
+def test_no_search_mark_when_web_search_is_off(clients, brain, monkeypatch):
+    monkeypatch.setenv("MYGPT_WEB_SEARCH", "0")
+    config.get_settings.cache_clear()
+    client = clients("me")
+    conversation_id = client.post("/api/conversations").json()["id"]
+    brain.replies = ["[[찾아보기: 날씨]]"]
+    client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "날씨 어때?"})
+    assert not any(turn.web for turn in brain.turns)  # 꺼져 있으면 표시가 있어도 찾아보지 않는다
+
+
 def test_pick_model_and_effort_per_conversation(clients, brain):
     client = clients("me")
     listed = client.get("/api/models").json()
@@ -256,3 +295,22 @@ def test_big_requests_are_refused(clients):
     response = client.post("/api/uploads", content=chunks, headers={"Content-Type": "image/png"})
     assert response.status_code == 413
     assert client.post("/api/uploads", content=b"x", headers={"Content-Length": "abc"}).status_code == 400
+
+
+def test_update_notes_once_per_person(clients, monkeypatch):
+    from app import changes
+
+    monkeypatch.setattr(changes, "CHANGES", [
+        {"id": "b", "title": "둘째", "items": ["새것"]},
+        {"id": "a", "title": "첫째", "items": ["옛것"]},
+    ])
+    me, seul = clients("me"), clients("seul")
+    # 처음 보는 사람에게는 가장 최근 것 하나만
+    assert [c["id"] for c in me.get("/api/changes").json()["changes"]] == ["b"]
+    assert me.post("/api/changes/seen").status_code == 200
+    assert me.get("/api/changes").json()["changes"] == []  # 한 번 보면 다시 안 뜬다
+    assert [c["id"] for c in seul.get("/api/changes").json()["changes"]] == ["b"]  # 사람마다 따로
+
+    # 새 소식이 둘 쌓이면 못 본 것만 최근 것부터
+    monkeypatch.setattr(changes, "CHANGES", [{"id": "d", "title": "넷째", "items": []}, {"id": "c", "title": "셋째", "items": []}, *changes.CHANGES])
+    assert [c["id"] for c in me.get("/api/changes").json()["changes"]] == ["d", "c"]

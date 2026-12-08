@@ -228,7 +228,7 @@ function swipeDrawer() {
     for (const node of [drawer, scrim]) node.style.transition = node.style.transform = node.style.opacity = node.style.visibility = "";
   };
   const onStart = (event) => {
-    if (event.touches.length !== 1 || $("#app").hidden) return;
+    if (event.touches.length !== 1 || $("#app").hidden || document.querySelector("dialog[open]")) return;
     if (getComputedStyle(drawer).position !== "fixed") return; // 넓은 화면에서는 서랍이 늘 열려 있다
     const touch = event.touches[0];
     const opening = !drawer.classList.contains("open");
@@ -274,6 +274,42 @@ function swipeDrawer() {
   document.addEventListener("touchcancel", onEnd);
 }
 swipeDrawer();
+
+// ---------------------------------------------------------------- 사진 크게 보기
+// 대화 속 사진(보낸 사진·답 속 그림)과 붙이려는 사진을 누르면 화면 가득 보여 준다.
+// 사진을 누르면 원래 크기로 키워 밀어 볼 수 있고, 바깥이나 ✕를 누르면 닫는다.
+function imageViewer() {
+  const viewer = $("#viewer");
+  const image = $("img", viewer);
+  const close = () => viewer.open && viewer.close();
+  document.addEventListener("click", (event) => {
+    const target = event.target.closest?.(".photos img, .bubble img, .thumb img");
+    if (!target || viewer.contains(target)) return;
+    event.preventDefault();
+    image.src = target.currentSrc || target.src;
+    image.alt = target.alt || "사진";
+    viewer.classList.remove("zoomed");
+    viewer.showModal();
+  });
+  image.addEventListener("click", (event) => {
+    event.stopPropagation();
+    // 누른 곳이 가운데 오게 키운다(키우기 전 크기로 누른 자리를 잰다)
+    const box = image.getBoundingClientRect();
+    const fx = (event.clientX - box.left) / box.width;
+    const fy = (event.clientY - box.top) / box.height;
+    if (viewer.classList.toggle("zoomed")) {
+      requestAnimationFrame(() => {
+        viewer.scrollLeft = image.naturalWidth * fx - viewer.clientWidth / 2;
+        viewer.scrollTop = image.naturalHeight * fy - viewer.clientHeight / 2;
+      });
+    }
+  });
+  viewer.addEventListener("click", (event) => {
+    if (event.target !== image) close();
+  });
+  viewer.addEventListener("close", () => image.removeAttribute("src"));
+}
+imageViewer();
 
 function pageHeader(title) {
   const back = el("button", { className: "icon", textContent: "←", ariaLabel: "대화로 돌아가기" });
@@ -1249,6 +1285,26 @@ async function start() {
   loadModels();
   newChat();
   refreshStatus();
+  showChanges();
+}
+
+// 업데이트 뒤 처음 열면 바뀐 것을 한 번 보여 준다. [확인]으로 닫으면 다시 안 뜬다(다른 기기에서도).
+async function showChanges() {
+  let data;
+  try {
+    data = await api("/api/changes");
+  } catch {
+    return;
+  }
+  if (!data.changes?.length) return;
+  const list = $("#changes-list");
+  list.replaceChildren();
+  for (const change of data.changes) {
+    list.append(el("h3", { textContent: change.title }), el("ul", {}, ...change.items.map((item) => el("li", { textContent: item }))));
+  }
+  const dialog = $("#changes");
+  dialog.addEventListener("close", () => api("/api/changes/seen", { method: "POST" }).catch(() => {}), { once: true });
+  if (!dialog.open) dialog.showModal();
 }
 
 start();

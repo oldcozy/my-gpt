@@ -97,6 +97,8 @@ def init(path: Path) -> None:
         con.execute("PRAGMA journal_mode=WAL")
         con.executescript(SCHEMA)
         # 나중에 더한 칸. 예전 DB에 없으면 만든다.
+        if "seen_changes" not in {row["name"] for row in con.execute("PRAGMA table_info(users)")}:
+            con.execute("ALTER TABLE users ADD COLUMN seen_changes TEXT")  # 어디까지 본 업데이트 소식인지(app/changes.py)
         columns = {row["name"] for row in con.execute("PRAGMA table_info(conversations)")}
         if "rules_hash" not in columns:
             con.execute("ALTER TABLE conversations ADD COLUMN rules_hash TEXT")

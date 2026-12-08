@@ -14,7 +14,7 @@ from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import auth, chat, db, memory, persona, uploads
+from app import auth, changes, chat, db, memory, persona, uploads
 from app.brain import make_brain
 from app.brain.base import BrainError
 from app.chat import ChatError, ChatService
@@ -214,6 +214,18 @@ async def logout(request: Request, response: Response) -> dict:
 @app.get("/api/me")
 async def me(user: dict = Depends(auth.current_user)) -> dict:
     return {"user": auth.public(user), "personal": uploads.personal_versions(user["id"]), "web_search": get_settings().web_search}
+
+
+@app.get("/api/changes")
+async def unseen_changes(user: dict = Depends(auth.current_user)) -> dict:
+    """아직 못 본 업데이트 소식."""
+    return {"changes": changes.unseen_for(user["id"])}
+
+
+@app.post("/api/changes/seen")
+async def saw_changes(user: dict = Depends(auth.current_user)) -> dict:
+    changes.mark_seen(user["id"])
+    return {"ok": True}
 
 
 @app.post("/api/password")
