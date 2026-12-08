@@ -502,7 +502,7 @@ async function followLive(id, node) {
   refreshStatus();
 }
 
-async function sendMessage(text, images = [], web = false) {
+async function sendMessage(text, images = []) {
   if (state.streaming) return;
   setStreaming(true);
   let id = state.currentId;
@@ -519,7 +519,7 @@ async function sendMessage(text, images = [], web = false) {
     const response = await fetch(`/api/conversations/${id}/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, images: images.map((image) => image.id), web, ...state.choice }),
+      body: JSON.stringify({ text, images: images.map((image) => image.id), ...state.choice }),
       credentials: "same-origin",
     });
     if (response.status === 401) {
@@ -1014,12 +1014,10 @@ $("#composer").addEventListener("submit", (event) => {
   if (state.streaming || attachments.some((item) => !item.id)) return; // 사진을 올리는 중이면 기다린다
   if (!text && !attachments.length) return;
   const images = attachments.splice(0);
-  const web = webOn();
-  setWeb(false); // 웹 검색은 그 메시지 한 번만
   paintAttachments();
   input.value = "";
   fitInput();
-  sendMessage(text, images, web);
+  sendMessage(text, images);
 });
 
 // ---------------------------------------------------------------- 모델·생각 깊이 고르기
@@ -1158,20 +1156,6 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-// ---------------------------------------------------------------- 웹 검색 단추
-// 누른 메시지 한 번만 웹을 찾아본다. 찾아보면 한도를 더 쓰고 10~20초 걸린다.
-
-const webButton = $("#web");
-const webOn = () => webButton.getAttribute("aria-pressed") === "true";
-function setWeb(on) {
-  webButton.setAttribute("aria-pressed", String(on));
-  input.placeholder = on ? "무엇을 찾아볼까?" : "편하게 말해 줘";
-}
-webButton.addEventListener("click", () => {
-  setWeb(!webOn());
-  input.focus();
-});
-
 // ---------------------------------------------------------------- 사진 붙이기
 
 const MAX_IMAGES = 4;
@@ -1274,7 +1258,6 @@ async function start() {
     const me = await api("/api/me");
     state.user = me.user;
     state.personal = me.personal || state.personal;
-    $("#web").hidden = !me.web_search;
   } catch {
     return; // 로그인 화면이 떠 있다
   }

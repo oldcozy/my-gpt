@@ -179,7 +179,7 @@ class ChatService:
     async def _search(self, live: LiveTurn, text: str, history: list[dict], query: str = "") -> str:
         """웹에서 찾아보기. 한 번짜리 스레드에서 찾아보고 요약만 돌려준다.
 
-        [웹 검색] 단추를 켰거나, 대화 두뇌가 찾아봐야겠다고 표시했을 때(query) 부른다.
+        대화 두뇌가 찾아봐야겠다고 표시했을 때(query) 부른다. (예전 화면이 보내는 web=True도 받는다.)
         찾은 페이지 내용은 그 한 번짜리 스레드에만 들어가고 남지 않는다. 대화 스레드에는 요약만 들어가서
         다음 메시지들이 무거워지지 않는다. 기억과 지난 대화는 넘기지 않는다(바로 앞 질문 한 줄만).
         """
@@ -259,7 +259,7 @@ class ChatService:
                 stale_thread, thread_id = thread_id, None
                 carry = recent(history, CARRY_CHARS)
                 logger.info("대화 %s가 길어져(%s) 새 스레드로 넘어가요", live.conversation_id, conversation["context_tokens"])
-            auto = get_settings().web_search and not web  # 단추를 안 눌렀으면 두뇌가 찾아볼지 정한다
+            auto = get_settings().web_search and not web  # 두뇌가 찾아볼지 정한다(web=True는 단추가 있던 예전 화면)
             prompt = (await self._search(live, text, history)) + text if web else text
             turn = Turn(
                 text=prompt,
