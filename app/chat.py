@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+from dataclasses import replace
 from typing import AsyncIterator
 
 from app import db, memory, persona, uploads
@@ -24,6 +25,8 @@ MAX_CONTEXT_TOKENS = 30000
 CARRY_CHARS = 6000  # 넘어갈 때 들고 가는 최근 대화의 글자 수
 SEARCH_CONTEXT_CHARS = 300  # 찾아볼 때 같이 알려 주는 바로 앞 질문의 글자 수
 MAX_MESSAGE_CHARS = 8000
+# 대화 두뇌가 웹에서 찾아봐야겠다고 할 때 답 맨 앞에 쓰는 표시(persona.RULES_WEB). 화면에는 보이지 않는다.
+SEARCH_MARK = "[[찾아보기:"
 MESSAGE_COLUMNS = "id, role, content, status, note, created_at"
 
 
@@ -173,15 +176,18 @@ class ChatService:
                 effort = None
         return model, effort
 
-    async def _search(self, live: LiveTurn, text: str, history: list[dict]) -> str:
-        """[웹 검색]을 켠 메시지. 한 번짜리 스레드에서 찾아보고 요약만 돌려준다.
+    async def _search(self, live: LiveTurn, text: str, history: list[dict], query: str = "") -> str:
+        """웹에서 찾아보기. 한 번짜리 스레드에서 찾아보고 요약만 돌려준다.
 
+        [웹 검색] 단추를 켰거나, 대화 두뇌가 찾아봐야겠다고 표시했을 때(query) 부른다.
         찾은 페이지 내용은 그 한 번짜리 스레드에만 들어가고 남지 않는다. 대화 스레드에는 요약만 들어가서
         다음 메시지들이 무거워지지 않는다. 기억과 지난 대화는 넘기지 않는다(바로 앞 질문 한 줄만).
         """
         live.publish({"type": "status", "status": "searching"})
         before = next((m["content"] for m in reversed(history) if m["role"] == "user" and m["content"]), "")
         request = f"질문: {text}"
+        if query:
+            request += f"\n찾아볼 것: {query[:SEARCH_CONTEXT_CHARS]}"
         if before:
             request += f"\n(참고: 바로 앞에 물었던 것: {before[:SEARCH_CONTEXT_CHARS]})"
         found = ""
@@ -194,6 +200,42 @@ class ChatService:
         if not found:
             return "[웹에서 찾은 내용]\n(찾아보지 못했어요. 찾지 못했다고 말하고 아는 만큼만 답해.)\n\n"
         return f"[웹에서 찾은 내용]\n{found}\n[웹에서 찾은 내용 끝]\n\n"
+
+    @staticmethod
+    async def _watch_search(events: AsyncIterator[dict], watch: bool) -> AsyncIterator[dict]:
+        """답 맨 앞이 찾아보기 표시인지 본다. 표시면 답 대신 {"type": "search", "query": ...}를 낸다.
+
+        답 첫 조각만 잠깐 들고 있다가, 표시가 아니면 바로 흘려보낸다(보통 첫 글자에서 갈린다).
+        """
+        if not watch:
+            async for event in events:
+                yield event
+            return
+        held, deciding = "", True
+        async for event in events:
+            kind = event["type"]
+            if kind == "delta" and deciding:
+                held += event["text"]
+                head = held.lstrip()
+                if head.startswith(SEARCH_MARK) or SEARCH_MARK.startswith(head):
+                    continue  # 표시이거나 아직 모른다
+                deciding = False
+                yield {"type": "delta", "text": held}
+            elif kind == "done":
+                head = (event.get("text") or "").lstrip()
+                if head.startswith(SEARCH_MARK):
+                    if event.get("interrupted"):
+                        yield {**event, "text": ""}
+                        return
+                    line = head[len(SEARCH_MARK):].split("\n", 1)[0]
+                    yield {"type": "search", "query": line.split("]]", 1)[0].strip()}
+                    return
+                if deciding and held:
+                    yield {"type": "delta", "text": held}
+                yield event
+                return
+            else:
+                yield event
 
     async def _run(self, live: LiveTurn, user: dict, conversation: dict, text: str, history: list[dict], images: list[str], web: bool = False) -> None:
         status, note = "error", "답하지 못했어요. 다시 해 주세요."
@@ -217,6 +259,7 @@ class ChatService:
                 stale_thread, thread_id = thread_id, None
                 carry = recent(history, CARRY_CHARS)
                 logger.info("대화 %s가 길어져(%s) 새 스레드로 넘어가요", live.conversation_id, conversation["context_tokens"])
+            auto = get_settings().web_search and not web  # 단추를 안 눌렀으면 두뇌가 찾아볼지 정한다
             prompt = (await self._search(live, text, history)) + text if web else text
             turn = Turn(
                 text=prompt,
@@ -228,29 +271,43 @@ class ChatService:
                 model=conversation.get("model"),
                 effort=conversation.get("effort"),
             )
-            async for event in self.brain.chat(turn):
-                kind = event["type"]
-                if kind == "thread":
-                    live.thread_id = event["id"]
-                    if event["id"] != conversation["thread_id"]:
-                        # 새 스레드가 만들어졌다. 어떤 안내로 만들었는지도 같이 적어 둔다.
-                        db.run("UPDATE conversations SET thread_id=?, rules_hash=? WHERE id=?", (event["id"], rules_hash, live.conversation_id))
-                        if stale_thread:
-                            await self._forget(stale_thread, live.conversation_id)
-                            stale_thread = None
-                elif kind == "delta":
-                    live.parts.append(event["text"])
-                    live.publish({"type": "delta", "text": event["text"]})
-                elif kind == "status":
-                    live.publish({"type": "status", "status": event["status"]})
-                elif kind == "done":
-                    live.parts = [event["text"]]
-                    used = context_size(event.get("usage") or {})
-                    if used:
-                        db.run("UPDATE conversations SET context_tokens=? WHERE id=?", (used, live.conversation_id))
-                    status, note = ("stopped", "") if event.get("interrupted") else ("done", "")
-                elif kind == "error":
-                    note = event["message"]
+            searched = web
+            while True:
+                query = None
+                async for event in self._watch_search(self.brain.chat(turn), auto and not searched):
+                    kind = event["type"]
+                    if kind == "search":
+                        query = event["query"]
+                    elif kind == "thread":
+                        live.thread_id = event["id"]
+                        if event["id"] != conversation["thread_id"]:
+                            # 새 스레드가 만들어졌다. 어떤 안내로 만들었는지도 같이 적어 둔다.
+                            db.run("UPDATE conversations SET thread_id=?, rules_hash=? WHERE id=?", (event["id"], rules_hash, live.conversation_id))
+                            if stale_thread:
+                                await self._forget(stale_thread, live.conversation_id)
+                                stale_thread = None
+                    elif kind == "delta":
+                        live.parts.append(event["text"])
+                        live.publish({"type": "delta", "text": event["text"]})
+                    elif kind == "status":
+                        live.publish({"type": "status", "status": event["status"]})
+                    elif kind == "done":
+                        live.parts = [event["text"]]
+                        used = context_size(event.get("usage") or {})
+                        if used:
+                            db.run("UPDATE conversations SET context_tokens=? WHERE id=?", (used, live.conversation_id))
+                        status, note = ("stopped", "") if event.get("interrupted") else ("done", "")
+                    elif kind == "error":
+                        note = event["message"]
+                if query is None:
+                    break
+                # 두뇌가 찾아봐야 한다고 했다(한 메시지에 한 번만). 찾아보고, 같은 스레드에 찾은 내용을 넣어 이어서 답하게 한다.
+                searched = True
+                found = await self._search(live, text, history, query)
+                if live.thread_id:
+                    turn = replace(turn, text=found + persona.AFTER_SEARCH, thread_id=live.thread_id, history=[], images=[])
+                else:
+                    turn = replace(turn, text=found + text)
         except asyncio.CancelledError:
             note = "답하는 중에 앱이 꺼졌어요."
             raise

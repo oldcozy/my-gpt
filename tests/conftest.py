@@ -18,6 +18,7 @@ class FakeBrain:
         self.turns = []
         self.count = 0
         self.reply = None  # 정해 두면 이 글로 답한다
+        self.replies = []  # 정해 두면 대화 차례마다 앞에서부터 하나씩 꺼내 답한다
         self.fail = False
         self.forgotten = []  # 지워 달라고 한 스레드
         self.search_reply = "- 1994년에 세워짐 (https://example.com)"  # 찾아보기 물음에 주는 답
@@ -57,7 +58,10 @@ class FakeBrain:
         elif turn.web:  # 찾아보기 전용 한 번짜리
             reply = self.search_reply
         else:
-            reply = self.reply if self.reply is not None else f"들었어: {turn.text}"
+            if self.replies:
+                reply = self.replies.pop(0)
+            else:
+                reply = self.reply if self.reply is not None else f"들었어: {turn.text}"
         for piece in (reply[:3], reply[3:]):
             await asyncio.sleep(0)
             yield {"type": "delta", "text": piece}
