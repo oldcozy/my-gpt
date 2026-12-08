@@ -21,14 +21,13 @@ class FakeBrain:
         self.replies = []  # 정해 두면 대화 차례마다 앞에서부터 하나씩 꺼내 답한다
         self.fail = False
         self.forgotten = []  # 지워 달라고 한 스레드
-        self.search_reply = "- 1994년에 세워짐 (https://example.com)"  # 찾아보기 물음에 주는 답
         self.usage = {}  # 답할 때 함께 돌려줄 사용량
         self.memory_reply = '{"add": [], "update": [], "remove": []}'  # 기억 정리 물음에 주는 답
 
     @property
     def chats(self):
-        """기억 정리·찾아보기 물음을 뺀, 진짜 대화 차례들."""
-        return [turn for turn in self.turns if turn.output_schema is None and not turn.web]
+        """기억 정리 물음을 뺀, 진짜 대화 차례들."""
+        return [turn for turn in self.turns if turn.output_schema is None]
 
     async def start(self): ...
     async def stop(self): ...
@@ -55,8 +54,6 @@ class FakeBrain:
             return
         if turn.output_schema is not None:  # 기억 정리 물음
             reply = self.memory_reply
-        elif turn.web:  # 찾아보기 전용 한 번짜리
-            reply = self.search_reply
         else:
             if self.replies:
                 reply = self.replies.pop(0)

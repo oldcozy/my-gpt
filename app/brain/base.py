@@ -26,7 +26,7 @@ class Turn:
     images: list[str] = field(default_factory=list)  # 같이 보내는 사진 파일 경로(우리가 저장한 것만)
     model: str | None = None  # 이 차례에 쓸 모델(비우면 설정의 기본값)
     effort: str | None = None  # 생각 깊이 low·medium·high(비우면 설정의 기본값)
-    web: bool = False  # 이 스레드에서 웹 검색을 쓸지. 대화 스레드는 늘 꺼 두고, 찾아보기 전용 한 번짜리 스레드만 켠다.
+    web: bool = False  # 이 스레드에서 웹 검색을 쓸지(앱 설정 MYGPT_WEB_SEARCH가 켜져 있을 때만 먹는다). 대화 스레드는 켜고, 기억 정리는 끈다.
 
 
 # chat()이 내보내는 사건:

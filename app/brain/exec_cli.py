@@ -157,7 +157,7 @@ class ExecBrain:
             args += ["-m", turn.model or self.settings.model]
         if turn.effort or self.settings.effort:
             args += ["-c", f'model_reasoning_effort="{turn.effort or self.settings.effort}"']
-        # 웹 검색은 찾아보기 전용 한 번짜리 실행에서만 켠다(잠근 설정 뒤에 둬서 이 값이 먹는다)
+        # 웹 검색은 차례마다 정한다(대화는 켜고 기억 정리는 끔). 잠근 설정 뒤에 둬서 이 값이 먹는다
         web = "live" if turn.web and self.settings.web_search else "disabled"
         args += ["-c", f'web_search="{web}"']
         images: list[str] = []

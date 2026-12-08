@@ -1,4 +1,4 @@
-from app import auth, config, persona
+from app import auth, config
 from tests.conftest import PASSWORD, events
 
 
@@ -165,66 +165,26 @@ def test_long_conversation_moves_to_a_lighter_thread(clients, brain):
     assert brain.chats[-1].thread_id == "fake-2"  # 가벼워졌으니 새 스레드를 이어 쓴다
 
 
-def test_web_button_searches_once_in_a_separate_thread(clients, brain):
+def test_conversation_can_search_the_web_itself(clients, brain):
     client = clients("me")
     conversation_id = client.post("/api/conversations").json()["id"]
-    client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "안녕"})
-    assert not any(turn.web for turn in brain.turns)  # 단추를 안 누르면 찾아보지 않는다
-
-    got = events(client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "회사 언제 세워졌어?", "web": True}))
-    # 찾아보는 중이라는 소식(또는 늦게 붙은 화면이면 그 뒤 상태)이 화면에 간다
-    assert any(e.get("status") in ("searching", "thinking") for e in got)
-    search = [turn for turn in brain.turns if turn.web]
-    assert len(search) == 1 and search[0].ephemeral and search[0].thread_id is None
-    assert "회사 언제 세워졌어?" in search[0].text and "안녕" in search[0].text  # 바로 앞 질문만 참고로
-    assert "대화 상대의 이름" not in search[0].text and not search[0].developer_instructions  # 이름·기억은 넘기지 않는다
-    main = brain.chats[-1]
-    assert not main.web and main.thread_id == "fake-1"  # 대화는 원래 스레드에서, 웹 검색 없이
-    assert main.text.startswith("[웹에서 찾은 내용]\n- 1994년에 세워짐") and main.text.endswith("회사 언제 세워졌어?")
-
-    # 저장되는 사용자 말은 원래 말 그대로
-    saved = client.get(f"/api/conversations/{conversation_id}").json()["messages"]
-    assert saved[-2]["content"] == "회사 언제 세워졌어?"
-    assert client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "", "web": True}).status_code == 400
+    client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "오늘 날씨 어때?"})
+    # ChatGPT처럼 대화 두뇌가 직접 찾는다: 대화 스레드에 웹 검색이 켜지고, 따로 찾아보는 차례는 없다
+    (turn,) = brain.turns
+    assert turn.web and not turn.ephemeral and turn.text == "오늘 날씨 어때?"
+    # 예전 화면이 보내는 web 값은 그냥 무시한다
+    assert client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "또", "web": True}).status_code == 200
+    # 기억 정리에는 웹 검색을 켜지 않는다
+    assert all(not t.web for t in brain.turns if t.output_schema is not None)
 
 
-def test_brain_decides_to_search_without_button(clients, brain):
-    client = clients("me")
-    conversation_id = client.post("/api/conversations").json()["id"]
-
-    # 찾아볼 필요가 없으면 표시 없이 바로 답하고, 찾아보지 않는다
-    client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "안녕"})
-    assert not any(turn.web for turn in brain.turns)
-
-    # 두뇌가 맨 앞에 찾아보기 표시를 하면: 찾아보고, 같은 스레드에서 찾은 내용으로 이어서 답한다
-    brain.replies = ["[[찾아보기: 오늘 서울 날씨]]", "오늘 서울은 맑아 (example.com)"]
-    got = events(client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "오늘 날씨 어때?"}))
-    assert any(e.get("status") in ("searching", "thinking") for e in got)
-    assert not any("[[찾아보기" in (e.get("text") or "") for e in got)  # 표시는 화면에 가지 않는다
-    search = [turn for turn in brain.turns if turn.web]
-    assert len(search) == 1 and search[0].ephemeral
-    assert "찾아볼 것: 오늘 서울 날씨" in search[0].text and "오늘 날씨 어때?" in search[0].text
-    assert not search[0].developer_instructions  # 이름·기억은 넘기지 않는다
-    follow = brain.chats[-1]
-    assert follow.thread_id == "fake-1" and follow.text.startswith("[웹에서 찾은 내용]\n- 1994년에 세워짐")
-    assert follow.text.endswith(persona.AFTER_SEARCH)
-    saved = client.get(f"/api/conversations/{conversation_id}").json()["messages"]
-    assert saved[-2]["content"] == "오늘 날씨 어때?" and saved[-1]["content"] == "오늘 서울은 맑아 (example.com)"
-
-    # 찾은 뒤에 또 표시해도 다시 찾지 않는다(한 메시지에 한 번)
-    brain.replies = ["[[찾아보기: 또]]", "[[찾아보기: 또또]]"]
-    client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "더 알려 줘"})
-    assert len([turn for turn in brain.turns if turn.web]) == 2
-
-
-def test_no_search_mark_when_web_search_is_off(clients, brain, monkeypatch):
+def test_no_web_when_web_search_is_off(clients, brain, monkeypatch):
     monkeypatch.setenv("MYGPT_WEB_SEARCH", "0")
     config.get_settings.cache_clear()
     client = clients("me")
     conversation_id = client.post("/api/conversations").json()["id"]
-    brain.replies = ["[[찾아보기: 날씨]]"]
     client.post(f"/api/conversations/{conversation_id}/messages", json={"text": "날씨 어때?"})
-    assert not any(turn.web for turn in brain.turns)  # 꺼져 있으면 표시가 있어도 찾아보지 않는다
+    assert not any(turn.web for turn in brain.turns)
 
 
 def test_pick_model_and_effort_per_conversation(clients, brain):

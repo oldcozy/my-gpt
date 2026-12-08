@@ -75,9 +75,9 @@ def test_web_search_is_the_only_switch():
 
 
 def test_rules_match_the_web_search_setting():
-    assert "[[찾아보기:" in persona.fixed_rules(True)
+    assert "웹 검색을 직접 할 수 있어" in persona.fixed_rules(True)
     assert "인터넷을 찾아볼 수 없어" in persona.fixed_rules(False)
-    assert "[[찾아보기:" not in persona.fixed_rules(False)
+    assert "웹 검색을 직접" not in persona.fixed_rules(False)
     for rules in (persona.fixed_rules(True), persona.fixed_rules(False)):
         assert "명령을 실행" in rules
 

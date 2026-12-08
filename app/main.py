@@ -320,13 +320,12 @@ async def send_message(
     request: Request,
     text: str = Body(""),
     images: list[str] = Body(default_factory=list),
-    web: bool = Body(False),
     model: str | None = Body(None),
     effort: str | None = Body(None),
     user: dict = Depends(auth.current_user),
 ) -> StreamingResponse:
     chats = service(request)
-    live = await chats.send(user, conversation_id, text, images, web, model, effort)
+    live = await chats.send(user, conversation_id, text, images, model, effort)
     return sse(chats.watch(live, with_start=True))
 
 
