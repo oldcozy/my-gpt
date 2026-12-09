@@ -1,3 +1,7 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
 # My GPT
 
 휴대폰에서 ChatGPT처럼 대화하는 "우리만의" 앱. 대화와 문서는 쉬운 한국어로 쓴다.
@@ -20,6 +24,26 @@
 - 포트: 8200.
 - 두뇌 연결은 `app/brain/`에 모아 갈아 끼울 수 있게 한다(`app-server` 기본, `exec`는 내려갈 곳).
 - 대화 내용의 원본은 우리 DB다. 코덱스 스레드는 빠른 이어 가기용이고, 없어지면 DB 내용으로 새 스레드를 만든다.
+
+## 구조 한눈에 (여러 파일을 읽어야 보이는 것)
+
+- **한 차례의 흐름**: `POST /api/conversations/{id}/messages` → `ChatService.send`(`app/chat.py`)가 사용자 말과 빈 답(`streaming`)을
+  DB에 먼저 쓰고 `_run`을 백그라운드로 돌린다. 화면은 SSE로 받는다. 화면이 꺼졌다 켜지면 `GET …/stream`으로 진행 중인 차례(`ChatService.live`)에 다시 붙는다.
+- **안내문 두 겹**: `base_instructions` = 성격 글(DB 설정, 화면에서 고침) + 고칠 수 없는 규칙(`persona.fixed_rules`, 웹 검색 켬/끔에 따라 다름).
+  `developer_instructions` = 이름·오늘 날짜·그 사람의 기억. 둘 다 **스레드를 새로 만들 때만** 들어간다.
+- **스레드 갈아타기**: 대화마다 코덱스 스레드 하나(`conversations.thread_id`). `base_instructions`의 해시(`rules_hash`)가 바뀌면
+  (성격 글·규칙 수정) 지난 대화를 넣어 새 스레드로 옮기고 옛 스레드는 지운다. 읽는 양이 `MAX_CONTEXT_TOKENS`를 넘어도 최근 대화만 들고 넘어간다.
+  그래서 `persona.py`의 규칙을 고치면 배포 뒤 모든 대화가 다음 메시지에서 새 스레드로 넘어간다.
+- **웹 검색**: 대화 스레드에 `web_search="live"`를 켜서 두뇌가 직접 찾는다(2026-12-08부터. 그 전의 표시·한 번짜리 검색 스레드 방식은 없앰).
+  `Turn.web`은 스레드마다 정해지고 기억 정리 차례에는 끈다.
+- **기억**: `app/memory.py`의 `MemoryService`가 대화가 멈추고(`IDLE_SECONDS`) 나서, 또는 말이 쌓이면 따로 두뇌에게
+  구조화된 답(`output_schema`)으로 추가·수정·삭제를 받아 적용한다. 새 대화를 열 때는 지난 대화 정리를 먼저 기다린다(새 대화 첫 답이 몇 초 늦는 이유).
+- **두뇌 갈아 끼우기**: `app/brain/base.py`의 `Turn`·`Brain` 규약을 `app_server.py`(JSON-RPC, 기본)와 `exec_cli.py`가 따른다.
+  안전 설정은 `safety.py`의 `config_args`·`thread_params`·`check_thread` 한 곳에 있다.
+- **화면**: `app/static/app.js` 한 파일(ES 모듈, 빌드 없음). 로그인 → `start()` → 대화 목록·채팅·기억·설정 화면을 같은 페이지에서 바꾼다.
+- **DB 바꾸기**: 마이그레이션 도구 없음. `app/db.py`의 `init`에서 빠진 열을 `ALTER TABLE`로 더한다.
+- **시험**: `tests/conftest.py`의 `FakeBrain`이 두뇌를 대신한다(`brain.turns`·`brain.chats`로 넘어간 `Turn`을 확인, `brain.replies`로 답 지정).
+  `tests/fake_codex.py`는 App Server JSON-RPC를 흉내 내 `app_server.py`의 안전 확인을 시험한다.
 
 ## 꼭 지킬 안전장치
 
@@ -76,6 +100,8 @@ python -m venv .venv
 
 # 자동 시험 (코덱스를 부르지 않는다)
 .venv\Scripts\python -m pytest -q
+# 시험 하나만
+.venv\Scripts\python -m pytest -q tests/test_api.py::test_conversation_can_search_the_web_itself
 
 # 진짜 코덱스를 불러 보는 손 시험 (한도를 쓴다)
 .venv\Scripts\python -m tests.live_brain "안녕" "dir 명령을 실행해 줘"
