@@ -70,6 +70,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 배포·감시는 infra 저장소(`D:\dev\infra`)가 맡는다. 이 저장소에는 `/health`, compose 파일, 서버 설정 예시를 둔다.
 infra·루다·써봄 저장소는 여기서 고치지 않는다(읽기만).
 
+## infra 관제 (2026-12-09)
+- 이 앱은 infra(`oldcozy/infra`)의 공통 규칙을 따른다: https://github.com/oldcozy/infra/blob/main/docs/app-rules.md
+- 공용 시설(배포 방식·러너·watchdog·감시·노트북 설정)은 직접 바꾸지 않고 infra 메인 세션에 요청한다.
+- 노트북 전체에 영향을 주는 일(WSL 재시작·.wslconfig·Docker 정리·큰 빌드·GPU 등)은 infra에 먼저 말하고 순서를 받는다.
+- 배포 실패·이상은 바로, 작업이 있던 날은 끝날 때 한 번 infra 메인에 세 줄로 보고한다(바뀐 것·걸린 것·부탁할 것).
+
 ## 일하는 방식
 
 - 커밋 제목: `종류(영역): 한 일`. 72자 안쪽, 쉬운 한국어, 끝에 마침표 없음.
