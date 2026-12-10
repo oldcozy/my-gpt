@@ -12,6 +12,8 @@
 #   받아 두고(.src), 운영 폴더는 그 로컬 폴더에서 가져온다(DEPLOY_SRC_DIR). 노트북에 토큰을 따로 두지 않는다.
 # - 바깥 공개(Cloudflare 터널·Access)는 이 배포가 하지 않는다. 127.0.0.1:8200만 본다.
 name: Deploy
+# 실행 목록 이름(run-name): CI 뒤 자동 배포는 "배포 · <배포하는 CI 실행 이름>", 수동은 "배포 · 수동 · 브랜치".
+run-name: "${{ github.event_name == 'workflow_run' && format('배포 · {0}', github.event.workflow_run.display_title) || format('배포 · 수동 · {0}', github.ref_name) }}"
 
 on:
   workflow_run:
