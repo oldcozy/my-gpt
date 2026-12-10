@@ -20,7 +20,7 @@
 - 브랜치: `claude/<배정 키>` (예: `claude/mygpt-20261210-changes-tests`).
 
 ## 확인
-- 설치: `python -m pip install -r requirements-dev.txt` (Python 3.12)
+- 설치: `python -m pip install -r requirements-dev.txt` (Python 3.12). 시스템 pip가 막히거나 빌드에 실패하면 `python -m venv .venv` 뒤 `.venv/bin/python`으로 설치·시험한다. 그래도 안 되면 PR에 "못 함"으로 적고 PR CI로 대신한다
 - 자동 시험: `python -m pytest -q` (가짜 두뇌, 한도 안 씀). 하나만: `python -m pytest -q tests/test_api.py::<시험 이름>`
 - 화면 JS를 고쳤으면: `node --check app/static/app.js`
 - 실제 휴대폰·운영 서버에서 본 것이 아니면 "실제 확인 안 함"이라고 적는다.
