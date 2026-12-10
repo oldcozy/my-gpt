@@ -75,6 +75,10 @@ infra·루다·써봄 저장소는 여기서 고치지 않는다(읽기만).
 - 공용 시설(배포 방식·러너·watchdog·감시·노트북 설정)은 직접 바꾸지 않고 infra 메인 세션에 요청한다.
 - 노트북 전체에 영향을 주는 일(WSL 재시작·.wslconfig·Docker 정리·큰 빌드·GPU 등)은 infra에 먼저 말하고 순서를 받는다.
 - 배포 실패·이상은 바로, 작업이 있던 날은 끝날 때 한 번 infra 메인에 세 줄로 보고한다(바뀐 것·걸린 것·부탁할 것).
+- 코드 고치기는 클라우드 작업자에 맡긴다(2026-12-10 사용자 결정): 표준 https://github.com/oldcozy/infra/blob/main/docs/cloud-workers.md ,
+  앱 규칙 `.claude/agent-rules.md`. 메인 세션은 배정서로 작업을 만들고(`RemoteTrigger`, 한 번 실행, 커넥터 떼기) PR을 검토해
+  사용자 승인 뒤 합친다. 노트북·운영 폴더·비밀값·진짜 코덱스 확인이 필요한 일과 문서(HANDOFF·PLAN)는 메인이 한다.
+  PR 하나에 CI가 두 번 돌므로(GitHub Free) 작은 일은 묶어서 한 PR로.
 
 ## 일하는 방식
 
