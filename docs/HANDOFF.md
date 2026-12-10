@@ -12,6 +12,20 @@
 - 이 PC에서 띄우던 8200 앱은 껐다(운영 주소로만 쓴다).
 - 자동 시험 60개 통과.
 
+### 집 개발 PC에서 열 때 (2026-12-10, infra 7b5bdaf와 같은 순서)
+
+1. 먼저 `git pull`로 최신 규칙을 받는다(`CLAUDE.md`, `AGENTS.md`, `.claude/agent-rules.md`, infra 표준 링크).
+2. 코드 고치기는 클라우드 작업자에 맡긴다. 작업 목록은 계정 단위라 집에서도 회사와 같은 목록이 보인다.
+   메인 세션은 배정서를 만들고 PR을 검토한다. 사용자가 승인하면 합친다.
+3. 집 PC에 Orca 작업 폴더가 남아 있으면, 지우기 전에 셋을 확인한다.
+   - `git log --oneline main..<브랜치>`가 비었는지
+   - `git -C <폴더> status --short`에 고친 파일이 없는지
+   - 추적하지 않는 파일이 메인 폴더의 사본과 같은지
+
+   셋 다 맞으면 사용자 승인을 받고 `orca worktree rm --worktree "path:<폴더>" --force --delete-branch`로 정리한다.
+   합쳐지지 않은 커밋이나 고친 파일이 있으면 지우지 말고 먼저 처리한다.
+4. Claude 메모리는 PC마다 따로다. 계속 지킬 규칙은 메모리가 아니라 `CLAUDE.md`(와 `AGENTS.md`)에 적는다.
+
 ## 2. 오늘 한 일 (커밋 순)
 
 | 커밋 | 내용 |
@@ -36,6 +50,7 @@
 | `eca92c8` ci(deploy) (12-10) | infra 틀(`25993bf`, PR #3·#5)대로 `ci.yml`·`deploy.yml`에 `run-name` 한 줄과 주석만 더함. 배포 동작은 그대로. 실행 목록이 "배포 · <커밋 제목>"처럼 보인다 |
 | `b2b8887` docs(repo) (12-10) | 클라우드 작업자 표준 적용(사용자 결정): CLAUDE.md에 표준 위치, `.claude/agent-rules.md` 새로. 코드 고치기는 메인이 배정서로 클라우드 작업자를 만들고(RemoteTrigger 한 번 실행, 커넥터 뗌) PR을 검토·사용자 승인 뒤 합친다 |
 | `e035ac9` test(repo) (12-10) | **클라우드 첫 작업**: 배정 키 `mygpt-20261210-changes-tests`, PR #1, Sonnet 5.5, 실행 약 1분(01:06~01:07 UTC), 문제 없음. `tests/test_changes.py`(업데이트 소식 목록 모양 검사) 한 파일. PR CI 2/2 통과(infra 확인), 로컬 시험 60개 통과. 번호 없는 id를 배정서의 -1 대신 1로 셈(영향 없음) |
+| `5c2b48e`·`07c53db` docs(repo) (12-10) | 코덱스용 `AGENTS.md`를 지금 `CLAUDE.md`와 같게 맞춰 커밋(앞으로 `CLAUDE.md`를 고치면 같이 맞춘다). infra 표준 13b74ca를 따라 작업자 규칙에 "pip가 막히면 venv, 그래도 안 되면 PR에 못 함으로 적고 PR CI로 대신"을 더함. My GPT 배정서의 "준비:" 줄은 "없음" |
 
 ## 3. 보안 점검 결과 (2026-12-03)
 
