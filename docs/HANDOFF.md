@@ -51,7 +51,7 @@
 | `b2b8887` docs(repo) (12-10) | 클라우드 작업자 표준 적용(사용자 결정): CLAUDE.md에 표준 위치, `.claude/agent-rules.md` 새로. 코드 고치기는 메인이 배정서로 클라우드 작업자를 만들고(RemoteTrigger 한 번 실행, 커넥터 뗌) PR을 검토·사용자 승인 뒤 합친다 |
 | `e035ac9` test(repo) (12-10) | **클라우드 첫 작업**: 배정 키 `mygpt-20261210-changes-tests`, PR #1, Sonnet 5.5, 실행 약 1분(01:06~01:07 UTC), 문제 없음. `tests/test_changes.py`(업데이트 소식 목록 모양 검사) 한 파일. PR CI 2/2 통과(infra 확인), 로컬 시험 60개 통과. 번호 없는 id를 배정서의 -1 대신 1로 셈(영향 없음) |
 | `5c2b48e`·`07c53db` docs(repo) (12-10) | 코덱스용 `AGENTS.md`를 지금 `CLAUDE.md`와 같게 맞춰 커밋(앞으로 `CLAUDE.md`를 고치면 같이 맞춘다). infra 표준 13b74ca를 따라 작업자 규칙에 "pip가 막히면 venv, 그래도 안 되면 PR에 못 함으로 적고 PR CI로 대신"을 더함. My GPT 배정서의 "준비:" 줄은 "없음" |
-| (이번 커밋) docs(repo) (12-11) | infra 표준 fd006fc(배정을 GitHub 이슈로)를 따름: `.claude/agent-rules.md`에 "이슈로 받기"(이슈·댓글 읽기, `[작업자 보고]`·`[작업자 질문]`·`[메인]` 표식, 회귀 막기, 막히면 묻고 멈추기)와 PR 본문 6~8번(관련 과거 수정·배운 것·`Closes #N`). CLAUDE.md·AGENTS.md에 이슈 배정 세 줄. 합쳐진 원격 브랜치 `claude/mygpt-20261210-changes-tests` 지움 |
+| `29c7ed6` docs(repo) (12-11) | infra 표준 fd006fc(배정을 GitHub 이슈로)를 따름: `.claude/agent-rules.md`에 "이슈로 받기"(이슈·댓글 읽기, `[작업자 보고]`·`[작업자 질문]`·`[메인]` 표식, 회귀 막기, 막히면 묻고 멈추기)와 PR 본문 6~8번(관련 과거 수정·배운 것·`Closes #N`). CLAUDE.md·AGENTS.md에 이슈 배정 세 줄. 합쳐진 원격 브랜치 `claude/mygpt-20261210-changes-tests` 지움 |
 
 ## 3. 보안 점검 결과 (2026-12-03)
 
