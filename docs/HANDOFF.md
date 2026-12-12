@@ -24,6 +24,8 @@
 
    셋 다 맞으면 사용자 승인을 받고 `orca worktree rm --worktree "path:<폴더>" --force --delete-branch`로 정리한다.
    합쳐지지 않은 커밋이나 고친 파일이 있으면 지우지 말고 먼저 처리한다.
+
+**집 PC 맞춤 끝(12-12)**: `git pull`로 최신(`da6780f`)을 받았다. 저장소에 `.githooks`가 없어 `core.hooksPath`는 비워 두었다. Orca 작업 폴더는 없다.
 4. Claude 메모리는 PC마다 따로다. 계속 지킬 규칙은 메모리가 아니라 `CLAUDE.md`(와 `AGENTS.md`)에 적는다.
 
 ## 2. 오늘 한 일 (커밋 순)
