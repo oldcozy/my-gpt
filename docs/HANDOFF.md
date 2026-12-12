@@ -55,6 +55,7 @@
 | `5c2b48e`·`07c53db` docs(repo) (12-10) | 코덱스용 `AGENTS.md`를 지금 `CLAUDE.md`와 같게 맞춰 커밋(앞으로 `CLAUDE.md`를 고치면 같이 맞춘다). infra 표준 13b74ca를 따라 작업자 규칙에 "pip가 막히면 venv, 그래도 안 되면 PR에 못 함으로 적고 PR CI로 대신"을 더함. My GPT 배정서의 "준비:" 줄은 "없음" |
 | `29c7ed6` docs(repo) (12-11) | infra 표준 fd006fc(배정을 GitHub 이슈로)를 따름: `.claude/agent-rules.md`에 "이슈로 받기"(이슈·댓글 읽기, `[작업자 보고]`·`[작업자 질문]`·`[메인]` 표식, 회귀 막기, 막히면 묻고 멈추기)와 PR 본문 6~8번(관련 과거 수정·배운 것·`Closes #N`). CLAUDE.md·AGENTS.md에 이슈 배정 세 줄. 합쳐진 원격 브랜치 `claude/mygpt-20261210-changes-tests` 지움 |
 | `7a70916` fix(deploy) (12-11) | 운영 웹 검색 실패("failed to spawn code-mode host") 고침: Dockerfile이 `codex-code-mode-host`를 빼놓았던 것. 같이 꺼내 `/usr/local/bin`에 둔다. 이 PC에서 재현·고침 확인(진짜 코덱스 3번). 운영 컨테이너에 파일 있음·사용자가 운영에서 웹 검색 동작 확인(13시대). 업데이트 소식 `2026-12-11` 더함 |
+| `fb6fdaf` fix(chat) (12-12) | PR #3(이슈 #2, 클라우드 작업자): 화면 연결이 끊길 때 `sse()`에서 나던 `aclose(): asynchronous generator is already running`을 없앰. 재현 시험 `tests/test_sse.py` |
 
 ## 3. 보안 점검 결과 (2026-12-03)
 
