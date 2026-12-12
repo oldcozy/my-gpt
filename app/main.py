@@ -178,6 +178,11 @@ def sse(events: AsyncIterator[dict]) -> StreamingResponse:
         finally:
             if pending is not None:
                 pending.cancel()
+                # 취소가 실제로 끝난 뒤에 닫아야 "aclose(): already running"이 나지 않는다.
+                try:
+                    await pending
+                except (asyncio.CancelledError, StopAsyncIteration, Exception):
+                    pass
             await iterator.aclose()
 
     headers = {"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"}
