@@ -30,7 +30,10 @@
 
 ## 확인
 - 설치: `python -m pip install -r requirements-dev.txt` (Python 3.12). 시스템 pip가 막히거나 빌드에 실패하면 `python -m venv .venv` 뒤 `.venv/bin/python`으로 설치·시험한다. 그래도 안 되면 PR에 "못 함"으로 적고 PR CI로 대신한다.
-- 자동 시험: `python -m pytest -q` (가짜 두뇌, 한도 안 씀). 하나만: `python -m pytest -q tests/test_api.py::<시험 이름>`
+- **시험은 고친 부분만**(2026-12-14 infra 표준 67fd519): 고친 영역의 시험 파일과 빠른 검사만 돌리고 바로 PR을 연다.
+  전체 시험은 PR CI가 한 번 돌린다(메인 검토도 다시 돌리지 않는다). 가짜 두뇌를 쓰므로 한도를 쓰지 않는다.
+  - 예: 대화·검색 `tests/test_api.py`, 기억 `tests/test_memory.py`, 두뇌 연결 `tests/test_app_server.py`, 안전장치 `tests/test_safety.py`, 사진 `tests/test_uploads.py`, 흘려보내기 `tests/test_sse.py`, 업데이트 소식 `tests/test_changes.py`.
+  - 하나만: `python -m pytest -q tests/test_api.py::<시험 이름>`. 영역을 모르겠으면 `grep -rl <고친 함수 이름> tests/`로 찾는다.
 - 화면 JS를 고쳤으면: `node --check app/static/app.js`
 - 실제 휴대폰·운영 서버에서 본 것이 아니면 "실제 확인 안 함"이라고 적는다.
 
