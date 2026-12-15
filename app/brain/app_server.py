@@ -83,6 +83,10 @@ class AppServerBrain:
         # 고른 환경 변수만 넘긴다(API 키·터널 토큰 같은 다른 비밀값은 넘기지 않는다)
         return safety.codex_environment(dict(os.environ), self.settings.codex_home)
 
+    def is_running(self) -> bool:
+        """두뇌가 이미 떠 있는지(새로 켜지 않고 확인만)."""
+        return self._alive()
+
     async def start(self) -> None:
         await self._ensure()
 
