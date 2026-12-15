@@ -220,7 +220,12 @@ async def health_brain(request: Request) -> Response:
         if running is None or running():
             try:
                 info = await brain.status()
-                value = 1 if info.get("logged_in") else 0
+                if info.get("logged_in"):
+                    value = 1
+                elif info.get("problem"):
+                    value = -1  # 두뇌에 묻다 실패했으면 풀린 게 아니라 모르는 것
+                else:
+                    value = 0
             except Exception:  # noqa: BLE001
                 value = -1
         request.app.state.brain_flag = (now, value)

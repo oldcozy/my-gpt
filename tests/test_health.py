@@ -33,6 +33,14 @@ def test_logged_out_is_zero(clients, brain):
     assert clients().get("/health/brain.txt").text.splitlines()[0] == "0"
 
 
+def test_logged_out_with_problem_is_minus_one(clients, brain):
+    async def failed():
+        return {"logged_in": False, "problem": "두뇌에 묻지 못했어요"}
+
+    brain.status = failed
+    assert clients().get("/health/brain.txt").text.splitlines()[0] == "-1"
+
+
 def test_status_error_is_minus_one(clients, brain):
     async def broken():
         raise RuntimeError("x")
