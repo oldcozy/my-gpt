@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator
@@ -40,6 +41,7 @@ async def lifespan(app: FastAPI):
     db.init(settings.db_path)
     brain = make_brain(settings)
     app.state.brain = brain
+    app.state.brain_flag = None
     app.state.memories = memory.MemoryService(brain)
     app.state.chat = ChatService(brain, app.state.memories)
     # 두뇌를 미리 띄워 둔다. 못 띄워도 앱은 켜진다(화면에서 이유를 보여 준다).
@@ -196,6 +198,34 @@ def sse(events: AsyncIterator[dict]) -> StreamingResponse:
 async def health() -> dict:
     """감시용. 앱이 켜져 있으면 200. 두뇌 상태는 /api/status에서 본다."""
     return {"ok": True}
+
+
+BRAIN_FLAG_SECONDS = 60.0  # 감시용 코덱스 로그인 값을 다시 묻는 간격
+
+
+@app.get("/health/brain.txt")
+async def health_brain(request: Request) -> Response:
+    """노트북 감시용. 첫 줄: 1 코덱스 로그인됨, 0 풀림, -1 모름. 로그인 없이 읽지만 Cloudflare를 거친 요청은 숨긴다.
+    60초 캐시하고, 두뇌를 새로 켜지 않는다(떠 있지 않으면 -1)."""
+    if "cf-connecting-ip" in request.headers or "cf-ray" in request.headers:
+        raise HTTPException(404)
+    cached = getattr(request.app.state, "brain_flag", None)
+    now = time.monotonic()
+    if cached and now - cached[0] < BRAIN_FLAG_SECONDS:
+        value = cached[1]
+    else:
+        value = -1
+        brain = request.app.state.brain
+        running = getattr(brain, "is_running", None)
+        if running is None or running():
+            try:
+                info = await brain.status()
+                value = 1 if info.get("logged_in") else 0
+            except Exception:  # noqa: BLE001
+                value = -1
+        request.app.state.brain_flag = (now, value)
+    body = f"{value}\n# 1 코덱스 로그인됨, 0 풀림, -1 모름\n"
+    return Response(body, media_type="text/plain", headers={"Cache-Control": "no-store"})
 
 
 # ---------------------------------------------------------------- 로그인
